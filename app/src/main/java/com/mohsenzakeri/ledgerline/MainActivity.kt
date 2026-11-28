@@ -121,7 +121,7 @@ private data class DraftLine(
     val amount: String = "",
     val category: String = "",
     val secondary: String = "",
-    val necessity: Int = 3,
+    val necessity: Int? = null,
     val details: String = "",
     val notes: String = "",
     val paymentMethod: String? = null
@@ -356,11 +356,10 @@ private fun LedgerLineApp(dao: LedgerDao) {
                 val validated = parsed.mapIndexed { index, row ->
                     val amount = LedgerCsv.parseAmount(row.getValue("Amount"))
                         ?: error("Invalid amount on CSV row " + (index + 2))
-                    require(amount > 0 && amount.isFinite()) { "Invalid amount on CSV row " + (index + 2) }
+                    require(amount.isFinite()) { "Invalid amount on CSV row " + (index + 2) }
                     val normalizedDate = runCatching { LedgerCsv.normalizeDate(row.getValue("Date")) }.getOrElse { error("Invalid date on CSV row " + (index + 2)) }
-                    require(row.getValue("Category").isNotBlank()) { "Missing category on CSV row " + (index + 2) }
                     val necessityText = row.getValue("Necessity").trim()
-                    require(necessityText.isBlank() || necessityText.toIntOrNull() in 1..5) { "Invalid necessity on CSV row " + (index + 2) }
+                    require(necessityText.isBlank() || necessityText.toIntOrNull() in 0..5) { "Invalid necessity on CSV row " + (index + 2) }
                     (row + ("Date" to normalizedDate)) to amount
                 }
                 approvedImports = emptySet()
@@ -538,7 +537,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                                 receiptPhoto = purchase.receiptPhoto
                                                 purchasePaymentMethod = entries.firstOrNull()?.paymentMethod.orEmpty()
                                                 lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory,
-                                                    it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
+                                                    it.necessity, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
                                                 screen = "add"
                                             }
                                         }) { Text("Edit") }
@@ -604,7 +603,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                             receiptTotal = p.receiptTotal?.toString() ?: ""
                                             receiptPhoto = p.receiptPhoto
                                             purchasePaymentMethod = entries.firstOrNull()?.paymentMethod.orEmpty()
-                                                lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory, it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
+                                                lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory, it.necessity, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
                                             screen = "add"
                                         }
                                     }) { Text("Edit") }
@@ -819,13 +818,13 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                 )
                                 var necessityExpanded by remember { mutableStateOf(false) }
                                 ExposedDropdownMenuBox(expanded = necessityExpanded, onExpandedChange = { necessityExpanded = !necessityExpanded }) {
-                                    OutlinedTextField(value = lines[index].necessity.toString(), onValueChange = {}, readOnly = true,
-                                        label = { Text("Necessity (1–5)") },
+                                    OutlinedTextField(value = lines[index].necessity?.toString().orEmpty(), onValueChange = {}, readOnly = true,
+                                        label = { Text("Necessity (0–5, optional)") },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(necessityExpanded) },
                                         modifier = Modifier.fillMaxWidth().menuAnchor())
                                     ExposedDropdownMenu(expanded = necessityExpanded, onDismissRequest = { necessityExpanded = false }) {
-                                        (1..5).forEach { n ->
-                                            DropdownMenuItem(text = { Text(n.toString()) }, onClick = {
+                                        (listOf<Int?>(null) + (0..5).toList()).forEach { n ->
+                                            DropdownMenuItem(text = { Text(n?.toString() ?: "Unspecified") }, onClick = {
                                                 lines = lines.toMutableList().also { it[index] = it[index].copy(necessity = n) }
                                                 necessityExpanded = false
                                             })
@@ -860,21 +859,16 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     }
                     item {
                         val lineAmounts = lines.drop(1).map { AmountMath.evaluate(it.amount) }
-                        val allValid = receiptAmount != null && receiptAmount > BigDecimal.ZERO &&
-                            lineAmounts.all { it != null && it > BigDecimal.ZERO } &&
-                            computedFirstAmount != null && computedFirstAmount > BigDecimal.ZERO
+                        val allValid = receiptAmount != null && lineAmounts.all { it != null } && computedFirstAmount != null
                         val lineTotal = if (allValid) receiptAmount!! else BigDecimal.ZERO
                         Text("Expense lines total: $" + AmountMath.display(lineTotal), fontWeight = FontWeight.SemiBold)
                         Text("The first expense line is calculated from the receipt total minus the other lines.",
                             style = MaterialTheme.typography.bodySmall)
-                        if (computedFirstAmount != null && computedFirstAmount <= BigDecimal.ZERO) {
-                            Text("The remaining amount must be greater than zero.", color = MaterialTheme.colorScheme.error)
-                        }
                         Button(
                             onClick = {
-                                val valid = date.isNotBlank() && allValid && lines.all { it.category.isNotBlank() }
+                                val valid = date.isNotBlank() && allValid
                                 if (!valid) {
-                                    message = "Check receipt total, all categories, and amounts on lines 2 onward. The first line is automatic."
+                                    message = "Check receipt total and amounts on lines 2 onward. The first line is automatic."
                                 } else {
                                     scope.launch {
                                       try {
