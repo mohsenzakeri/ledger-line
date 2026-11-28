@@ -50,12 +50,15 @@ interface LedgerDao {
     @Transaction
     suspend fun importCsvRows(rows: List<Pair<Map<String, String>, Double>>) {
         val groups = rows.groupBy { (row, _) ->
-            Triple(row.getValue("Date").trim(),
+            val purchaseId = row["Purchase ID"].orEmpty().trim()
+            if (purchaseId.isNotEmpty()) listOf("id", purchaseId)
+            else listOf("match", row.getValue("Date").trim(),
                 row.getValue("Retailer").trim().lowercase(java.util.Locale.ROOT),
                 row["Payment Method"].orEmpty().trim().lowercase(java.util.Locale.ROOT))
         }
         groups.values.forEach { group ->
             val first = group.first().first
+            require(group.all { (row, _) -> row.getValue("Date").trim() == first.getValue("Date").trim() && row.getValue("Retailer").trim().equals(first.getValue("Retailer").trim(), ignoreCase = true) }) { "Conflicting dates or retailers for Purchase ID " + first["Purchase ID"].orEmpty() }
             val total = group.fold(java.math.BigDecimal.ZERO) { sum, (_, amount) ->
                 sum.add(java.math.BigDecimal.valueOf(amount))
             }.toDouble()
