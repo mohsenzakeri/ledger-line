@@ -3,7 +3,7 @@
 <style>body{font:16px system-ui;background:#f4f8f6;color:#19382c;max-width:850px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dce8e1;border-radius:14px;padding:18px;margin:12px 0}input,button{font:inherit;padding:10px;border:1px solid #a9c4b5;border-radius:8px;margin:4px}button{background:#23664b;color:white;cursor:pointer}summary{cursor:pointer;padding:12px}small{color:#536b60} [hidden]{display:none!important}.import-review{width:min(1000px,92vw);max-height:88vh;overflow:auto;border:1px solid #a9c4b5;border-radius:14px;color:#19382c;padding:20px;box-sizing:border-box}.import-review::backdrop{background:#19382c88}.import-item{border:1px solid #dce8e1;border-radius:8px;margin:8px 0}.import-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;padding:12px;overflow-wrap:anywhere}.import-entry{border-top:1px solid #dce8e1;padding:8px 0;font-size:14px}.import-review button:disabled{opacity:.5;cursor:default}</style>
 <h1>LedgerLine</h1><p id="status" role="status"></p>
 <section id="login"><form id="form"><h2>Sign in</h2><input id="email" type="email" autocomplete="username" required placeholder="Email"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button>Sign in</button></form></section>
-<section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><nav id="nav"></nav><h2 id="heading"></h2><div id="history"></div></section>
+<section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><button id="undo" hidden>Undo last action</button><nav id="nav"></nav><h2 id="heading"></h2><div id="history"></div></section>
 <script type="module">
 import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
@@ -13,13 +13,25 @@ const money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'
 let sharedPrefs={}, generation=0, purchases=[], page="Home", addDraft=null, draftOwner=null;
 async function render(session){
  const owner=session?.user.id??null;
+ el('undo').hidden=true;
  if(owner!==draftOwner){sharedPrefs={};addDraft=null;draftOwner=owner;page='Home';}
  const g=++generation;el('history').replaceChildren();el('login').hidden=!!session;el('dashboard').hidden=!session;if(!session)return;
  status('Loading purchases…');
  const {data,error}=await db.from('purchases').select('*,expense_entries(*)').is('deleted_at',null).order('date',{ascending:false}).limit(1000);
  if(g!==generation)return;if(error){status(error.message);return;}status('');
- const pref=await db.from('preferences').select('settings').eq('user_id',session.user.id).maybeSingle();if(g!==generation)return;if(!pref.error)sharedPrefs=pref.data?.settings||{}; purchases=data; draw();
+ const pref=await db.from('preferences').select('settings').eq('user_id',session.user.id).maybeSingle();if(g!==generation)return;if(!pref.error)sharedPrefs=pref.data?.settings||{}; purchases=data; draw(); await refreshUndo(session,g);
 
+}
+async function refreshUndo(session,g){
+ const {data,error}=await db.from('ledgerline_undo_state').select('purchase_id,action,expected_revision').eq('user_id',session.user.id).maybeSingle();
+ if(g!==generation)return;
+ const b=el('undo');b.hidden=!!error||!data;if(b.hidden)return;
+ b.textContent='Undo last '+data.action;b.disabled=false;
+ b.onclick=async()=>{if(b.disabled||!confirm('Undo the last '+data.action+' across your devices?'))return;b.disabled=true;try{
+ const current=(await db.auth.getSession()).data.session;if(current?.user.id!==session.user.id)throw Error('Account changed');
+ const result=await db.rpc('ledgerline_undo_last',{expected_purchase:data.purchase_id,expected_revision:data.expected_revision});if(result.error)throw result.error;
+ await render(current);status('Undid last '+result.data+'.');
+ }catch(e){status('Undo failed: '+e.message);await refreshUndo(session,g);}};
 }
 const node=(tag,t)=>{const n=document.createElement(tag);if(t!==undefined)n.textContent=t;return n;};
 const button=(t,f)=>{const n=node('button',t);n.onclick=f;return n;};
