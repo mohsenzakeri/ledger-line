@@ -616,54 +616,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     if (filtered.isEmpty() || (historyMonth != null && grouped[historyMonth].isNullOrEmpty())) item { Text("No matching purchases") }
                 }
             } else if (screen == "analytics") {
-                val monthTotals = remember(purchases, spendingByPurchase) {
-                    purchases.groupBy { it.date.take(7) }.mapValues { (_, ps) -> ps.sumOf { spendingByPurchase[it.id] ?: 0.0 } }.toSortedMap()
-                }
-                val yearTotals = purchases.mapNotNull { p -> runCatching { LocalDate.parse(p.date).year }.getOrNull()?.let { it to (spendingByPurchase[p.id] ?: 0.0) } }.groupBy({ it.first }, { it.second }).mapValues { (_, amounts) -> amounts.sum() }.toMutableMap().apply { putIfAbsent(LocalDate.now().year, 0.0) }.toSortedMap(reverseOrder())
-                val month = YearMonth.now().toString()
-                val monthSpent = purchases.filter { it.date.startsWith(month) }.sumOf { spendingByPurchase[it.id] ?: 0.0 }
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item { Text("Analytics", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-                    item {
-                        Card {
-                            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                                Text("This month")
-                                Text("$" + "%,.2f".format(monthSpent), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                                Text("All-time: $" + "%,.2f".format(total))
-                            }
-                        }
-                    }
-                    item { Text("Yearly spending", style = MaterialTheme.typography.titleLarge) }
-                    items(yearTotals.toList()) { (year, amount) ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(year.toString())
-                            Text("$" + "%,.2f".format(amount), fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    item { Text("Monthly spending", style = MaterialTheme.typography.titleLarge) }
-                    items(monthTotals.toList().takeLast(12).reversed()) { (monthKey, value) ->
-                        Column {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(monthKey)
-                                Text("$" + "%,.2f".format(value))
-                            }
-                            LinearProgressIndicator(progress = { if (total > 0) (value / total).toFloat().coerceIn(0f, 1f) else 0f },
-                                modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                    item { Text("By category", style = MaterialTheme.typography.titleLarge) }
-                    items(categoryTotals) { category ->
-                        Column {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(category.category.ifBlank { "Uncategorized" })
-                                Text("$" + "%,.2f".format(category.total))
-                            }
-                            LinearProgressIndicator(progress = { if (total > 0) (category.total / total).toFloat().coerceIn(0f, 1f) else 0f },
-                                modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
+                AnalyticsViews(purchases, allEntries, Modifier.fillMaxSize().padding(padding).padding(16.dp))
             } else if (screen == "settings") {
                 LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
