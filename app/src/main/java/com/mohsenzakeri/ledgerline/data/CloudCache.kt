@@ -83,8 +83,7 @@ class CloudCache(private val context: Context) {
         val groups = rows.groupBy { (row,_) ->
             val id = row["Purchase ID"].orEmpty().trim()
             if (id.isNotEmpty()) listOf("id",id) else listOf("match",row.getValue("Date").trim(),
-                row.getValue("Retailer").trim().lowercase(java.util.Locale.ROOT),
-                row["Payment Method"].orEmpty().trim().lowercase(java.util.Locale.ROOT))
+                row.getValue("Retailer").trim().lowercase(java.util.Locale.ROOT))
         }
         val batch = JSONArray()
         for (group in groups.values) {
