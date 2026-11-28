@@ -76,7 +76,7 @@ class CloudCache(private val context: Context) {
         return UUID(buffer.long,buffer.long).toString()
     }
     private fun csvField(value: String): String = value.toByteArray(Charsets.UTF_8).size.toString() + ":" + value
-    suspend fun importCsv(rows: List<Pair<Map<String,String>,Double>>): Int {
+    suspend fun prepareCsv(rows: List<Pair<Map<String,String>,Double>>): Pair<JSONArray,JSONArray> {
         ensureSession()
         require(rows.isNotEmpty()) { "Empty CSV" }
         val uid = requireNotNull(user)
@@ -113,9 +113,17 @@ class CloudCache(private val context: Context) {
                     .put("details",row.getValue("Details")).put("more_information",row.getValue("More Information"))
                     .put("legacy_person",row["Person"].orEmpty()).put("payment_method",row["Payment Method"].orEmpty().trim()).put("position",i))
             }
-            batch.put(JSONObject().put("purchase",purchase).put("entries",entries))
+            batch.put(JSONObject().put("source_id",first["Purchase ID"].orEmpty().trim()).put("purchase",purchase).put("entries",entries))
         }
-        return CloudUpload.post("/rest/v1/rpc/ledgerline_import_csv",requireNotNull(token),JSONObject().put("batch",batch)).trim().toInt()
+        return batch to JSONArray(CloudUpload.post("/rest/v1/rpc/ledgerline_csv_review",requireNotNull(token),JSONObject().put("batch",batch)))
+    }
+    fun importReviewed(batch: JSONArray, approved: JSONArray): Int {
+        ensureSession()
+        return CloudUpload.post("/rest/v1/rpc/ledgerline_import_reviewed",requireNotNull(token),JSONObject().put("batch",batch).put("approved",approved)).trim().toInt()
+    }
+    fun mergePreferences(patch: JSONObject): JSONObject {
+        ensureSession()
+        return JSONObject(CloudUpload.post("/rest/v1/rpc/ledgerline_merge_preferences",requireNotNull(token),JSONObject().put("patch",patch)))
     }
     suspend fun delete(id: Long) {
         ensureSession()
