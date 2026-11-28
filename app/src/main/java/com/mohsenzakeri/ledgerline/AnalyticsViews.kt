@@ -24,7 +24,7 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
     var hidden by remember { mutableStateOf(setOf<String>()) }
     val dates = purchases.associate { it.id to it.date.take(7) }
     val data = entries.filter { dates.containsKey(it.purchaseId) }.groupBy { dates.getValue(it.purchaseId) }
-        .mapValues { (_, es) -> es.groupBy { it.category.trim().ifBlank { "Uncategorized" } }.mapValues { (_, rows) -> rows.sumOf { it.amount } } }
+        .mapValues { (_, es) -> es.groupBy { it.category.trim().lowercase().ifBlank { "uncategorized" } }.mapValues { (_, rows) -> rows.sumOf { it.amount } } }
     val cats = data.values.flatMap { it.keys }.distinct().sorted()
     fun money(v: Double) = "$" + "%,.2f".format(v)
     fun sums(ms: List<String>) = cats.associateWith { k -> ms.sumOf { data[it]?.get(k) ?: 0.0 } }
@@ -51,7 +51,7 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
             if(tab==1) item { Column { Text("Monthly totals",style=MaterialTheme.typography.titleLarge); yearMonths.forEach { m -> Row(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalArrangement=Arrangement.SpaceBetween) { Text(m);Text(money(data[m]?.values?.sum() ?: 0.0)) } } } }
             item { Text("By category",style=MaterialTheme.typography.titleLarge) }
             item { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { totals.entries.sortedByDescending { it.value }.filter { it.value!=0.0 || selected.any { m -> data[m]?.containsKey(it.key)==true } }.forEach { (k,v) ->
-                Text(k+" · "+money(v)); if(tab==1) Text("Monthly average: "+money(v/denominator),style=MaterialTheme.typography.bodySmall)
+                Text(k.replaceFirstChar { it.titlecase() }+" · "+money(v)); if(tab==1) Text("Monthly average: "+money(v/denominator),style=MaterialTheme.typography.bodySmall)
             } } }
         } else {
             item { Row { TextButton(onClick={hidden=emptySet()}) { Text("Show all") };TextButton(onClick={hidden=cats.toSet()}) { Text("Hide all") } } }
@@ -77,7 +77,7 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
                 }
             }
             item { Text("Categories ("+cats.count { it !in hidden }+" of "+cats.size+" selected)",style=MaterialTheme.typography.titleMedium) }
-            items(cats.size) { i -> val k=cats[i]; Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=k !in hidden,onCheckedChange={checked -> hidden=if(checked) hidden-k else hidden+k});Text(k,color=colors.getValue(k)) } }
+            items(cats.size) { i -> val k=cats[i]; Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=k !in hidden,onCheckedChange={checked -> hidden=if(checked) hidden-k else hidden+k});Text(k.replaceFirstChar { it.titlecase() },color=colors.getValue(k)) } }
         }
     }
 }
