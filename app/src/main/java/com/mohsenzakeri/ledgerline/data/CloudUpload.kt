@@ -11,10 +11,10 @@ import java.io.File
 object CloudUpload {
     private const val base = "https://wzkcnaazwdohaztknwxk.supabase.co"
     private const val key = "sb_publishable_CiD4j9HlMt0Dzdgq4pqkqQ_aa58bt2p"
-    private fun request(path: String, token: String?, body: ByteArray, type: String = "application/json", upsert: Boolean = false): String {
+    internal fun request(path: String, token: String?, body: ByteArray, type: String = "application/json", upsert: Boolean = false, method: String = "POST"): String {
         val c = URL(base + path).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "POST"
+            c.requestMethod = method
             c.connectTimeout = 20000
             c.readTimeout = 60000
             c.setRequestProperty("apikey", key)
@@ -24,14 +24,16 @@ object CloudUpload {
                 c.setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
                 c.setRequestProperty("x-upsert", "true")
             }
-            c.doOutput = true
-            c.outputStream.use { it.write(body) }
+            if (method != "GET") {
+                c.doOutput = true
+                c.outputStream.use { it.write(body) }
+            }
             val code = c.responseCode
             if (code !in 200..299) error("Cloud request failed (HTTP " + code + ")")
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
     }
-    private fun post(path: String, token: String?, body: JSONObject, upsert: Boolean = false) =
+    internal fun post(path: String, token: String?, body: JSONObject, upsert: Boolean = false) =
         request(path, token, body.toString().toByteArray(Charsets.UTF_8), upsert = upsert)
     suspend fun upload(context: Context, dao: LedgerDao, email: String, password: String): Int {
         val auth = JSONObject(post("/auth/v1/token?grant_type=password", null, JSONObject().put("email",email).put("password",password)))
