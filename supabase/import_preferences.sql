@@ -45,8 +45,8 @@ begin
  end if;
  end loop;
  if patch ? 'unhide_payment_methods' then
- select coalesce(jsonb_agg(value),'[]'::jsonb) into v from jsonb_array_elements(coalesce(s->'hidden_payment_methods','[]'::jsonb)) where not (patch->'unhide_payment_methods' ? (value#>>'{}'));
- s:=jsonb_set(s,array['hidden_payment_methods'],v);
+ select coalesce(jsonb_agg(value),'[]'::jsonb) into v from jsonb_array_elements_text(coalesce(s->'hidden_payment_methods','[]'::jsonb)) as h(value) where not jsonb_exists(patch->'unhide_payment_methods', h.value);
+ s:=jsonb_set(s,ARRAY['hidden_payment_methods'::text],v);
  end if;
  update public.preferences set settings=s where user_id=auth.uid();
  return s;
