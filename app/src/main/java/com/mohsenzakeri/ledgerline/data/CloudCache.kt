@@ -22,6 +22,36 @@ class CloudCache(private val context: Context) {
         user = uid
         refresh()
     }
+    suspend fun save(p: PurchaseEntity, entries: List<ExpenseEntryEntity>) {
+        val t = requireNotNull(token) { "Sign in and connect first" }
+        val uid = requireNotNull(user)
+        val link = dao.cloudLinks().find { it.localId == p.id }
+        require(p.id == 0L || link != null) { "Refresh before editing" }
+        val pid = link?.cloudId ?: UUID.randomUUID().toString()
+        val body = JSONObject().put("id",pid).put("date",p.date).put("retailer",p.retailer)
+            .put("receipt_total",p.receiptTotal)
+        if (p.receiptPhoto != null) {
+            val file = java.io.File(java.io.File(context.filesDir,"receipts"),p.receiptPhoto)
+            require(file.isFile) { "Receipt file missing" }
+            val photo = uid + "/" + UUID.randomUUID() + ".jpg"
+            CloudUpload.request("/storage/v1/object/receipts/"+photo,t,file.readBytes(),"image/jpeg")
+            body.put("receipt_photo",photo)
+        } else body.put("receipt_photo",JSONObject.NULL)
+        val rows = JSONArray()
+        entries.forEachIndexed { i,e ->
+            rows.put(JSONObject().put("id",UUID.randomUUID().toString()).put("amount",e.amount)
+                .put("category",e.category).put("secondary_category",e.secondaryCategory)
+                .put("necessity",e.necessity ?: JSONObject.NULL).put("details",e.details)
+                .put("more_information",e.moreInformation).put("payment_method",e.paymentMethod).put("position",i))
+        }
+        CloudUpload.post("/rest/v1/rpc/ledgerline_save_checked",t,JSONObject().put("purchase",body)
+            .put("entries",rows).put("expected_revision",link?.revision ?: JSONObject.NULL))
+    }
+    suspend fun delete(id: Long) {
+        val link = dao.cloudLinks().find { it.localId == id } ?: error("Refresh before deleting")
+        CloudUpload.post("/rest/v1/rpc/ledgerline_delete_checked",requireNotNull(token),
+            JSONObject().put("purchase_id",link.cloudId).put("expected_revision",link.revision))
+    }
     private fun get(path: String): JSONArray = JSONArray(CloudUpload.request(path,
         requireNotNull(token) { "Sign in first" }, byteArrayOf(), method="GET"))
     private fun JSONObject.nullableString(key: String): String? =
