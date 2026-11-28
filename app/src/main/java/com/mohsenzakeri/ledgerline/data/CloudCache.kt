@@ -124,6 +124,14 @@ class CloudCache(private val context: Context) {
         ensureSession()
         return JSONObject(CloudUpload.post("/rest/v1/rpc/ledgerline_merge_preferences",requireNotNull(token),JSONObject().put("patch",patch)))
     }
+    fun undoLast(): String {
+        ensureSession()
+        val rows = get("/rest/v1/ledgerline_undo_state?select=purchase_id,action,expected_revision&user_id=eq."+requireNotNull(user))
+        require(rows.length()>0) { "No action to undo" }
+        val row=rows.getJSONObject(0)
+        return CloudUpload.post("/rest/v1/rpc/ledgerline_undo_last",requireNotNull(token),JSONObject()
+            .put("expected_purchase",row.getString("purchase_id")).put("expected_revision",row.getString("expected_revision"))).trim('"')
+    }
     suspend fun delete(id: Long) {
         ensureSession()
         val link = dao.cloudLinks().find { it.localId == id } ?: error("Refresh before deleting")
