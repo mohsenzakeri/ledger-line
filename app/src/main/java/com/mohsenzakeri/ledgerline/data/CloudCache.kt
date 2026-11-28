@@ -117,11 +117,24 @@ class CloudCache(private val context: Context) {
                 val revision = p.getString("updated_at")
                 if (link?.revision == revision) continue
                 val old = link?.let { dao.getPurchase(it.localId) }
+                val photo = p.nullableString("receipt_photo")
+                val localPhoto = if (photo == null) null else {
+                    require(photo.startsWith(uid + "/")) { "Invalid receipt path" }
+                    val name = UUID.nameUUIDFromBytes(photo.toByteArray(Charsets.UTF_8)).toString() + ".jpg"
+                    val folder = java.io.File(context.filesDir,"receipts").apply { mkdirs() }
+                    val file = java.io.File(folder,name)
+                    if (!file.isFile) {
+                        val bytes = CloudUpload.downloadReceipt(photo,requireNotNull(token))
+                        val tmp = java.io.File.createTempFile("receipt",".tmp",folder)
+                        try { tmp.writeBytes(bytes); check(tmp.renameTo(file)) } finally { tmp.delete() }
+                    }
+                    name
+                }
                 val rows = entries[id].orEmpty().sortedBy { it.optInt("position") }
                 require(rows.isNotEmpty()) { "Incomplete cloud purchase; refresh stopped" }
                 dao.cacheCloudPurchase(PurchaseEntity(id=old?.id ?: 0L,date=p.getString("date"),
                     retailer=p.getString("retailer"),receiptTotal=p.getDouble("receipt_total"),
-                    receiptPhoto=old?.receiptPhoto), rows.map { e ->
+                    receiptPhoto=localPhoto), rows.map { e ->
                     ExpenseEntryEntity(purchaseId=0,amount=e.getDouble("amount"),category=e.getString("category"),
                         secondaryCategory=e.optString("secondary_category"),necessity=if(e.isNull("necessity")) null else e.getInt("necessity"),
                         details=e.optString("details"),moreInformation=e.optString("more_information"),
