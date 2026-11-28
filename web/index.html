@@ -74,7 +74,9 @@ function chooseCsv(){
  const batch=[];
  for(const group of groups.values()){
  const first=group[0];if(group.some(r=>r.Date.trim()!==first.Date.trim()||r.Retailer.trim().toLowerCase()!==first.Retailer.trim().toLowerCase()))throw Error('Conflicting purchase dates or retailers');
- const pid=await stableId(session.user.id+':webcsv:'+JSON.stringify(group.map(r=>Object.entries(r).sort())));
+ const field=v=>new TextEncoder().encode(v).length+':'+v;
+ const canonical=group.map(r=>[r.Date.trim(),r.Retailer.trim(),String(Math.round(Number(r.Amount)*100)),r.Category,r['Secondary-Category'],r.Necessity.trim(),r.Details,r['More Information'],r.Person||'',(r['Payment Method']||'').trim(),(r['Purchase ID']||'').trim()].map(field).join('')).sort().map(field).join('');
+ const pid=await stableId(session.user.id+':csv:v2:'+canonical);
  const entries=await Promise.all(group.map(async(r,i)=>({id:await stableId(pid+':'+i),amount:Number(r.Amount),category:r.Category,secondary_category:r['Secondary-Category'],necessity:r.Necessity.trim()?Number(r.Necessity):null,details:r.Details,more_information:r['More Information'],legacy_person:r.Person||'',payment_method:(r['Payment Method']||'').trim(),position:i})));
  batch.push({purchase:{id:pid,date:first.Date.trim(),retailer:first.Retailer.trim(),receipt_total:entries.reduce((a,e)=>a+Math.round(e.amount*100),0)/100},entries});
  }
