@@ -1,0 +1,87 @@
+package com.mohsenzakeri.ledgerline.data
+
+import android.content.Context
+import androidx.room.withTransaction
+import org.json.JSONObject
+import org.json.JSONArray
+import java.util.UUID
+
+class CloudCache(private val context: Context) {
+    private val database = LedgerDatabase.get(context)
+    private val dao = database.ledgerDao()
+    private val prefs = context.getSharedPreferences("ledgerline_cloud", Context.MODE_PRIVATE)
+    private var token: String? = null
+    private var user: String? = null
+    suspend fun login(email: String, password: String) {
+        val auth = JSONObject(CloudUpload.post("/auth/v1/token?grant_type=password", null,
+            JSONObject().put("email",email).put("password",password)))
+        val uid = auth.getJSONObject("user").getString("id")
+        val bound = prefs.getString("bound_user",null)
+        require(bound == null || bound == uid) { "This device is linked to another account" }
+        token = auth.getString("access_token")
+        user = uid
+        refresh()
+    }
+    private fun get(path: String): JSONArray = JSONArray(CloudUpload.request(path,
+        requireNotNull(token) { "Sign in first" }, byteArrayOf(), method="GET"))
+    private fun JSONObject.nullableString(key: String): String? =
+        if (isNull(key)) null else getString(key)
+    suspend fun refresh(): Int {
+        val uid = requireNotNull(user)
+        val device = prefs.getString("device",null)
+        val remote = mutableListOf<JSONObject>()
+        var offset = 0
+        while (true) {
+            val batch = get("/rest/v1/purchases?select=*&order=id&limit=200&offset=" + offset)
+            for (i in 0 until batch.length()) remote.add(batch.getJSONObject(i))
+            if (batch.length() < 200) break
+            offset += batch.length()
+        }
+        val entries = mutableMapOf<String, MutableList<JSONObject>>()
+        offset = 0
+        while (true) {
+            val batch = get("/rest/v1/expense_entries?select=*&deleted_at=is.null&order=id&limit=200&offset=" + offset)
+            for (i in 0 until batch.length()) {
+                val e = batch.getJSONObject(i)
+                entries.getOrPut(e.getString("purchase_id")) { mutableListOf() }.add(e)
+            }
+            if (batch.length() < 200) break
+            offset += batch.length()
+        }
+        val remoteIds = remote.map { it.getString("id") }.toSet()
+        database.withTransaction {
+            val links = dao.cloudLinks().associateBy { it.cloudId }.toMutableMap()
+            val linkedLocal = links.values.map { it.localId }.toSet()
+            for (p in dao.getAllPurchases().filter { it.id !in linkedLocal }) {
+                val legacy = device?.let { UUID.nameUUIDFromBytes((uid+":"+it+":purchase:"+p.id).toByteArray(Charsets.UTF_8)).toString() }
+                require(legacy != null && legacy in remoteIds && legacy !in links) {
+                    "Unmatched local purchase; cache refresh stopped to preserve your data"
+                }
+                links[legacy] = CloudPurchaseLink(p.id,legacy,"")
+            }
+            for (p in remote) {
+                val id = p.getString("id")
+                val link = links[id]
+                if (!p.isNull("deleted_at")) {
+                    if (link != null) dao.removeCloudPurchase(link.localId)
+                    continue
+                }
+                val revision = p.getString("updated_at")
+                if (link?.revision == revision) continue
+                val old = link?.let { dao.getPurchase(it.localId) }
+                val rows = entries[id].orEmpty().sortedBy { it.optInt("position") }
+                require(rows.isNotEmpty()) { "Incomplete cloud purchase; refresh stopped" }
+                dao.cacheCloudPurchase(PurchaseEntity(id=old?.id ?: 0L,date=p.getString("date"),
+                    retailer=p.getString("retailer"),receiptTotal=p.getDouble("receipt_total"),
+                    receiptPhoto=old?.receiptPhoto), rows.map { e ->
+                    ExpenseEntryEntity(purchaseId=0,amount=e.getDouble("amount"),category=e.getString("category"),
+                        secondaryCategory=e.optString("secondary_category"),necessity=if(e.isNull("necessity")) null else e.getInt("necessity"),
+                        details=e.optString("details"),moreInformation=e.optString("more_information"),
+                        legacyPerson=e.optString("legacy_person"),paymentMethod=e.optString("payment_method"))
+                },id,revision)
+            }
+        }
+        check(prefs.edit().putString("bound_user",uid).commit())
+        return remote.count { it.isNull("deleted_at") }
+    }
+}
