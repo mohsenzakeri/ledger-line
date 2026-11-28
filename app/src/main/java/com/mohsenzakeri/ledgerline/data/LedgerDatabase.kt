@@ -37,10 +37,39 @@ data class ExpenseEntryEntity(
     @androidx.room.ColumnInfo(defaultValue = "''") val paymentMethod: String = ""
 )
 
+@Entity(tableName = "cloud_purchase_links")
+data class CloudPurchaseLink(
+    @PrimaryKey val localId: Long,
+    val cloudId: String,
+    val revision: String
+)
+
 data class CategoryTotal(val category: String, val total: Double)
 
 @Dao
 interface LedgerDao {
+    @Query("SELECT * FROM cloud_purchase_links")
+    suspend fun cloudLinks(): List<CloudPurchaseLink>
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun putCloudLink(link: CloudPurchaseLink)
+    @Query("DELETE FROM cloud_purchase_links WHERE localId = :id")
+    suspend fun deleteCloudLink(id: Long)
+    @Transaction
+    suspend fun cacheCloudPurchase(purchase: PurchaseEntity, entries: List<ExpenseEntryEntity>, cloudId: String, revision: String): Long {
+        val id = if (purchase.id == 0L) insertPurchase(purchase) else {
+            updatePurchase(purchase)
+            deleteEntries(purchase.id)
+            purchase.id
+        }
+        insertEntries(entries.map { it.copy(id = 0, purchaseId = id) })
+        putCloudLink(CloudPurchaseLink(id, cloudId, revision))
+        return id
+    }
+    @Transaction
+    suspend fun removeCloudPurchase(id: Long) {
+        deletePurchase(id)
+        deleteCloudLink(id)
+    }
     @Insert suspend fun insertPurchase(purchase: PurchaseEntity): Long
     @Insert suspend fun insertEntries(entries: List<ExpenseEntryEntity>)
     @Query("SELECT * FROM purchases WHERE id = :id LIMIT 1")
@@ -98,7 +127,7 @@ interface LedgerDao {
     fun observeTotalSpent(): Flow<Double>
 }
 
-@Database(entities = [PurchaseEntity::class, ExpenseEntryEntity::class], version = 3, exportSchema = false)
+@Database(entities = [PurchaseEntity::class, ExpenseEntryEntity::class, CloudPurchaseLink::class], version = 4, exportSchema = false)
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledgerDao(): LedgerDao
 
@@ -116,6 +145,10 @@ abstract class LedgerDatabase : RoomDatabase() {
             }, object : androidx.room.migration.Migration(2, 3) {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     db.execSQL("ALTER TABLE purchases ADD COLUMN receiptPhoto TEXT")
+                }
+            }, object : androidx.room.migration.Migration(3, 4) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS cloud_purchase_links (localId INTEGER NOT NULL PRIMARY KEY, cloudId TEXT NOT NULL, revision TEXT NOT NULL)")
                 }
             }).build().also { INSTANCE = it }
         }
