@@ -63,6 +63,45 @@ class CloudCache(private val context: Context) {
         CloudUpload.post("/rest/v1/rpc/ledgerline_save_checked",t,JSONObject().put("purchase",body)
             .put("entries",rows).put("expected_revision",link?.revision ?: JSONObject.NULL))
     }
+    suspend fun importCsv(rows: List<Pair<Map<String,String>,Double>>): Int {
+        ensureSession()
+        require(rows.isNotEmpty()) { "Empty CSV" }
+        val uid = requireNotNull(user)
+        val groups = rows.groupBy { (row,_) ->
+            val id = row["Purchase ID"].orEmpty().trim()
+            if (id.isNotEmpty()) listOf("id",id) else listOf("match",row.getValue("Date").trim(),
+                row.getValue("Retailer").trim().lowercase(java.util.Locale.ROOT),
+                row["Payment Method"].orEmpty().trim().lowercase(java.util.Locale.ROOT))
+        }
+        val batch = JSONArray()
+        for (group in groups.values) {
+            val first = group.first().first
+            require(group.all { (row,_) -> row.getValue("Date").trim() == first.getValue("Date").trim() &&
+                row.getValue("Retailer").trim().equals(first.getValue("Retailer").trim(),ignoreCase=true) }) { "Conflicting purchase dates or retailers" }
+            val canonical = JSONArray()
+            group.forEach { (row,amount) ->
+                val fields = JSONArray()
+                row.toSortedMap().forEach { (k,v) -> fields.put(JSONArray().put(k).put(v)) }
+                canonical.put(JSONArray().put(fields).put(java.math.BigDecimal.valueOf(amount).toPlainString()))
+            }
+            val pid = UUID.nameUUIDFromBytes((uid+":csv:"+canonical.toString()).toByteArray(Charsets.UTF_8)).toString()
+            val total = group.fold(java.math.BigDecimal.ZERO) { sum,(_,amount) ->
+                sum.add(java.math.BigDecimal.valueOf(amount).setScale(2,java.math.RoundingMode.UNNECESSARY))
+            }
+            val purchase = JSONObject().put("id",pid).put("date",first.getValue("Date").trim())
+                .put("retailer",first.getValue("Retailer").trim()).put("receipt_total",total.toPlainString())
+            val entries = JSONArray()
+            group.forEachIndexed { i,(row,amount) ->
+                entries.put(JSONObject().put("id",UUID.nameUUIDFromBytes((pid+":"+i).toByteArray(Charsets.UTF_8)).toString())
+                    .put("amount",java.math.BigDecimal.valueOf(amount).toPlainString()).put("category",row.getValue("Category"))
+                    .put("secondary_category",row.getValue("Secondary-Category")).put("necessity",row.getValue("Necessity").trim().toIntOrNull() ?: JSONObject.NULL)
+                    .put("details",row.getValue("Details")).put("more_information",row.getValue("More Information"))
+                    .put("legacy_person",row["Person"].orEmpty()).put("payment_method",row["Payment Method"].orEmpty().trim()).put("position",i))
+            }
+            batch.put(JSONObject().put("purchase",purchase).put("entries",entries))
+        }
+        return CloudUpload.post("/rest/v1/rpc/ledgerline_import_csv",requireNotNull(token),JSONObject().put("batch",batch)).trim().toInt()
+    }
     suspend fun delete(id: Long) {
         ensureSession()
         val link = dao.cloudLinks().find { it.localId == id } ?: error("Refresh before deleting")
