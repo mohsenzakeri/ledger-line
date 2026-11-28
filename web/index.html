@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LedgerLine</title>
+<style>body{font:16px system-ui;background:#f4f8f6;color:#19382c;max-width:850px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dce8e1;border-radius:14px;padding:18px;margin:12px 0}input,button{font:inherit;padding:10px;border:1px solid #a9c4b5;border-radius:8px;margin:4px}button{background:#23664b;color:white;cursor:pointer}summary{cursor:pointer;padding:12px}small{color:#536b60} [hidden]{display:none!important}</style>
+<h1>LedgerLine</h1><p id="status" role="status"></p>
+<section id="login"><form id="form"><h2>Sign in</h2><input id="email" type="email" autocomplete="username" required placeholder="Email"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button>Sign in</button></form></section>
+<section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><h2>Purchase history</h2><div id="history"></div></section>
+<script type="module">
+import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
+const db=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+const el=id=>document.getElementById(id), status=t=>el('status').textContent=t;
+const money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
+let generation=0;
+async function render(session){
+ const g=++generation;el('history').replaceChildren();el('login').hidden=!!session;el('dashboard').hidden=!session;if(!session)return;
+ status('Loading purchases…');
+ const {data,error}=await db.from('purchases').select('id,date,retailer,receipt_total,expense_entries(amount,category,payment_method,details,position,deleted_at)').is('deleted_at',null).order('date',{ascending:false}).limit(1000);
+ if(g!==generation)return;if(error){status(error.message);return;}status('');
+ const months=new Map();for(const p of data){const m=p.date.slice(0,7);if(!months.has(m))months.set(m,[]);months.get(m).push(p);}
+ for(const [m,ps] of months){const d=document.createElement('details'),s=document.createElement('summary');s.textContent=m+' · '+money(ps.reduce((a,p)=>a+Number(p.receipt_total),0));d.append(s);
+ for(const p of ps){const a=document.createElement('article'),h=document.createElement('strong');h.textContent=p.date+' · '+p.retailer+' · '+money(p.receipt_total);a.append(h);for(const e of p.expense_entries.filter(e=>!e.deleted_at).sort((a,b)=>a.position-b.position)){const line=document.createElement('p');line.textContent=e.category+' · '+money(e.amount)+' · '+e.payment_method+' · '+e.details;a.append(line);}d.append(a);}el('history').append(d);}
+ if(!data.length)el('history').textContent='No cloud purchases yet. Android synchronization is not enabled yet.';
+}
+el('form').onsubmit=async e=>{e.preventDefault();status('Signing in…');const {error}=await db.auth.signInWithPassword({email:el('email').value,password:el('password').value});el('password').value='';if(error)status(error.message);};
+el('logout').onclick=async()=>{const {error}=await db.auth.signOut();status(error?error.message:'Signed out');};
+el('refresh').onclick=async()=>render((await db.auth.getSession()).data.session);
+db.auth.onAuthStateChange((_event,session)=>{setTimeout(()=>render(session),0);});
+</script></html>
