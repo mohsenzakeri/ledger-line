@@ -82,7 +82,7 @@ private fun CategoryDropdown(
             modifier = Modifier.fillMaxWidth()
         )
         if (expanded) {
-            val matches = options.filter { it.contains(query, ignoreCase = true) }
+            val matches = options.distinctBy { it.trim().lowercase() }.filter { it.contains(query, ignoreCase = true) }
             Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                 if (matches.isEmpty()) Text("No matching options", modifier = Modifier.padding(12.dp))
                 matches.forEach { option ->
@@ -108,7 +108,7 @@ private fun CategoryDropdown(
             confirmButton = {
                 TextButton(onClick = {
                     val cleaned = newCategory.trim()
-                    if (cleaned.isNotEmpty()) onAdd(cleaned)
+                    if (cleaned.isNotEmpty()) { val existing=options.firstOrNull { it.trim().equals(cleaned,ignoreCase=true) }; if(existing!=null) onSelect(existing) else onAdd(cleaned) }
                     showAddDialog = false
                 }) { Text("Add") }
             },
@@ -488,7 +488,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                 val monthIds = monthPurchases.map { it.id }.toSet()
                 val monthEntries = allEntries.filter { it.purchaseId in monthIds }
                 val monthTotal = monthEntries.sumOf { it.amount }
-                val monthCategories = monthEntries.groupBy { it.category }.map { (category, entries) -> CategoryTotal(category, entries.sumOf { it.amount }) }.sortedByDescending { it.total }
+                val monthCategories = monthEntries.groupBy { it.category.trim().lowercase() }.map { (category, entries) -> CategoryTotal(category.replaceFirstChar { it.titlecase() }, entries.sumOf { it.amount }) }.sortedByDescending { it.total }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -772,14 +772,14 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                     value = lines[index].category,
                                     options = categories,
                                     onSelect = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } },
-                                    onAdd = { v -> queuePreference("categories",v); categories = (categories + v).distinct(); preferences.edit().putString("categories", categories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } }
+                                    onAdd = { v -> queuePreference("categories",v); categories = (categories + v).distinctBy { it.trim().lowercase() }; preferences.edit().putString("categories", categories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } }
                                 )
                                 CategoryDropdown(
                                     label = "Secondary category",
                                     value = lines[index].secondary,
                                     options = secondaryCategories,
                                     onSelect = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } },
-                                    onAdd = { v -> queuePreference("secondary_categories",v); secondaryCategories = (secondaryCategories + v).distinct(); preferences.edit().putString("secondary_categories", secondaryCategories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } }
+                                    onAdd = { v -> queuePreference("secondary_categories",v); secondaryCategories = (secondaryCategories + v).distinctBy { it.trim().lowercase() }; preferences.edit().putString("secondary_categories", secondaryCategories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } }
                                 )
                                 var necessityExpanded by remember { mutableStateOf(false) }
                                 ExposedDropdownMenuBox(expanded = necessityExpanded, onExpandedChange = { necessityExpanded = !necessityExpanded }) {
