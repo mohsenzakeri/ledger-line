@@ -63,6 +63,14 @@ class CloudCache(private val context: Context) {
         CloudUpload.post("/rest/v1/rpc/ledgerline_save_checked",t,JSONObject().put("purchase",body)
             .put("entries",rows).put("expected_revision",link?.revision ?: JSONObject.NULL))
     }
+    private fun csvId(value: String): String {
+        val b = java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).copyOf(16)
+        b[6] = ((b[6].toInt() and 15) or 80).toByte()
+        b[8] = ((b[8].toInt() and 63) or 128).toByte()
+        val buffer = java.nio.ByteBuffer.wrap(b)
+        return UUID(buffer.long,buffer.long).toString()
+    }
+    private fun csvField(value: String): String = value.toByteArray(Charsets.UTF_8).size.toString() + ":" + value
     suspend fun importCsv(rows: List<Pair<Map<String,String>,Double>>): Int {
         ensureSession()
         require(rows.isNotEmpty()) { "Empty CSV" }
@@ -78,13 +86,15 @@ class CloudCache(private val context: Context) {
             val first = group.first().first
             require(group.all { (row,_) -> row.getValue("Date").trim() == first.getValue("Date").trim() &&
                 row.getValue("Retailer").trim().equals(first.getValue("Retailer").trim(),ignoreCase=true) }) { "Conflicting purchase dates or retailers" }
-            val canonical = JSONArray()
-            group.forEach { (row,amount) ->
-                val fields = JSONArray()
-                row.toSortedMap().forEach { (k,v) -> fields.put(JSONArray().put(k).put(v)) }
-                canonical.put(JSONArray().put(fields).put(java.math.BigDecimal.valueOf(amount).toPlainString()))
-            }
-            val pid = UUID.nameUUIDFromBytes((uid+":csv:"+canonical.toString()).toByteArray(Charsets.UTF_8)).toString()
+            val canonical = group.map { (row,amount) ->
+                listOf(row.getValue("Date").trim(),row.getValue("Retailer").trim(),
+                    java.math.BigDecimal.valueOf(amount).setScale(2,java.math.RoundingMode.UNNECESSARY).movePointRight(2).toPlainString(),
+                    row.getValue("Category"),row.getValue("Secondary-Category"),row.getValue("Necessity").trim(),
+                    row.getValue("Details"),row.getValue("More Information"),row["Person"].orEmpty(),
+                    row["Payment Method"].orEmpty().trim(),row["Purchase ID"].orEmpty().trim())
+                    .joinToString("") { csvField(it) }
+            }.sorted().joinToString("") { csvField(it) }
+            val pid = csvId(uid+":csv:v2:"+canonical)
             val total = group.fold(java.math.BigDecimal.ZERO) { sum,(_,amount) ->
                 sum.add(java.math.BigDecimal.valueOf(amount).setScale(2,java.math.RoundingMode.UNNECESSARY))
             }
@@ -92,7 +102,7 @@ class CloudCache(private val context: Context) {
                 .put("retailer",first.getValue("Retailer").trim()).put("receipt_total",total.toPlainString())
             val entries = JSONArray()
             group.forEachIndexed { i,(row,amount) ->
-                entries.put(JSONObject().put("id",UUID.nameUUIDFromBytes((pid+":"+i).toByteArray(Charsets.UTF_8)).toString())
+                entries.put(JSONObject().put("id",csvId(pid+":"+i))
                     .put("amount",java.math.BigDecimal.valueOf(amount).toPlainString()).put("category",row.getValue("Category"))
                     .put("secondary_category",row.getValue("Secondary-Category")).put("necessity",row.getValue("Necessity").trim().toIntOrNull() ?: JSONObject.NULL)
                     .put("details",row.getValue("Details")).put("more_information",row.getValue("More Information"))
