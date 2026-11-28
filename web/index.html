@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LedgerLine</title>
-<style>body{font:16px system-ui;background:#f4f8f6;color:#19382c;max-width:850px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dce8e1;border-radius:14px;padding:18px;margin:12px 0}input,button{font:inherit;padding:10px;border:1px solid #a9c4b5;border-radius:8px;margin:4px}button{background:#23664b;color:white;cursor:pointer}summary{cursor:pointer;padding:12px}small{color:#536b60} [hidden]{display:none!important}</style>
+<style>body{font:16px system-ui;background:#f4f8f6;color:#19382c;max-width:850px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dce8e1;border-radius:14px;padding:18px;margin:12px 0}input,button{font:inherit;padding:10px;border:1px solid #a9c4b5;border-radius:8px;margin:4px}button{background:#23664b;color:white;cursor:pointer}summary{cursor:pointer;padding:12px}small{color:#536b60} [hidden]{display:none!important}.import-review{width:min(1000px,92vw);max-height:88vh;overflow:auto;border:1px solid #a9c4b5;border-radius:14px;color:#19382c;padding:20px;box-sizing:border-box}.import-review::backdrop{background:#19382c88}.import-item{border:1px solid #dce8e1;border-radius:8px;margin:8px 0}.import-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;padding:12px;overflow-wrap:anywhere}.import-entry{border-top:1px solid #dce8e1;padding:8px 0;font-size:14px}.import-review button:disabled{opacity:.5;cursor:default}</style>
 <h1>LedgerLine</h1><p id="status" role="status"></p>
 <section id="login"><form id="form"><h2>Sign in</h2><input id="email" type="email" autocomplete="username" required placeholder="Email"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button>Sign in</button></form></section>
 <section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><nav id="nav"></nav><h2 id="heading"></h2><div id="history"></div></section>
@@ -94,15 +94,36 @@ function chooseCsv(){
  const entries=await Promise.all(group.map(async(r,i)=>({id:await stableId(pid+':'+i),amount:Number(r.Amount),category:r.Category,secondary_category:r['Secondary-Category'],necessity:r.Necessity.trim()?Number(r.Necessity):null,details:r.Details,more_information:r['More Information'],legacy_person:r.Person||'',payment_method:(r['Payment Method']||'').trim(),position:i})));
  batch.push({source_id:(first["Purchase ID"]||"").trim(),purchase:{id:pid,date:first.Date.trim(),retailer:first.Retailer.trim(),receipt_total:entries.reduce((a,e)=>a+Math.round(e.amount*100),0)/100},entries});
  }
- if(!confirm('Import '+batch.length+' purchases from '+rows.length+' expense lines?'))return;
  const review=await db.rpc('ledgerline_csv_review',{batch});if(review.error)throw review.error;
- const approved=[];for(const item of review.data.filter(x=>x.kind==='exact'||x.kind==='possible')){if(confirm(item.kind+' duplicate: '+item.date+' · '+item.retailer+' · '+money(item.total)+'\nImport as a separate purchase?'))approved.push(item.id);}
- const skipped=review.data.filter(x=>x.kind==='existing_id').length;
- if(!confirm('Import new and approved purchases? '+skipped+' existing IDs will be skipped.'))return;
- status('Importing…');const {data,error}=await db.rpc('ledgerline_import_reviewed',{batch,approved});if(error)throw error;
- await render(session);status('Imported '+data+' new purchases.');
+ if(draftOwner!==session.user.id)return;
+ await showImportReview(session,file.name,batch,review.data);
+
  }catch(e){status('Import failed: '+e.message);}
  };input.click();
+}
+async function showImportReview(session,filename,batch,review){
+ const incoming=new Map(batch.map(x=>[x.purchase.id,x]));
+ const dialog=node('dialog');dialog.className='import-review';
+ const selected=new Set(review.filter(x=>x.kind==='new').map(x=>x.id));
+ const counts=node('p'),summary=node('p'),errorBox=node('p'),items=node('div'),controls=node('div');
+ const checks=new Map();let busy=false;
+ const labels={new:'New purchase',exact:'Exact duplicate',possible:'Possible duplicate',existing_id:'Already imported / existing ID'};
+ const suspects=review.filter(x=>x.kind==='exact'||x.kind==='possible');
+ counts.textContent=review.length+' purchases · '+batch.reduce((n,x)=>n+x.entries.length,0)+' expense entries';
+ function update(){const chosen=batch.filter(x=>selected.has(x.purchase.id));summary.textContent=chosen.length+' selected · '+chosen.reduce((n,x)=>n+x.entries.length,0)+' expense entries · '+money(total(chosen.map(x=>x.purchase)))+' net total';submit.disabled=busy||!chosen.length;}
+ function selectWhere(test,value){for(const item of review){if(item.kind==='existing_id'||!test(item))continue;if(value)selected.add(item.id);else selected.delete(item.id);checks.get(item.id).checked=value;}update();}
+ function detail(p,entries){const box=node('div');box.append(node('strong',p.date+' · '+p.retailer+' · '+money(p.receipt_total)));if(p.deleted_at)box.append(node('p','Previously deleted'));for(const e of entries){const line=node('div');line.className='import-entry';line.append(node('strong',money(e.amount)+' · '+(e.category||'Uncategorized')),node('div',[e.secondary_category,e.payment_method,'Necessity: '+(e.necessity??'Unspecified')].filter(Boolean).join(' · ')));if(e.details)line.append(node('div',e.details));if(e.more_information)line.append(node('div',e.more_information));box.append(line);}return box;}
+ async function existing(item,target){try{const x=incoming.get(item.id);let query=db.from('purchases').select('*,expense_entries(*)').eq('user_id',session.user.id);
+ if(item.kind==='existing_id'){const ids=[item.id,x.source_id].filter(v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));query=query.in('id',ids);}else query=query.eq('date',item.date).eq('receipt_total',item.total).is('deleted_at',null);
+ const matches=[];for(let offset=0;;offset+=100){const {data,error}=await query.order('id').range(offset,offset+99);if(error)throw error;matches.push(...data.filter(p=>item.kind==='existing_id'||p.retailer.trim().toLowerCase()===item.retailer.trim().toLowerCase()));if(data.length<100)break;}
+ target.replaceChildren(node('h4','Existing in cloud'));if(!matches.length)target.append(node('p','No matching record currently available. The server will check again before import.'));for(const p of matches)target.append(detail(p,lines(p)));
+ }catch(e){target.replaceChildren(node('h4','Existing in cloud'),node('p','Could not load comparison: '+e.message));}}
+ for(const item of [...review].sort((a,b)=>Number(a.kind==='new')-Number(b.kind==='new'))){const x=incoming.get(item.id);if(!x)continue;const card=node('details');card.className='import-item';const head=node('summary');const check=node('input');check.type='checkbox';check.checked=selected.has(item.id);check.disabled=item.kind==='existing_id';check.setAttribute('aria-label','Import '+item.date+' '+item.retailer);check.onclick=e=>e.stopPropagation();check.onchange=()=>{if(check.checked)selected.add(item.id);else selected.delete(item.id);update();};checks.set(item.id,check);head.append(check,node('strong',item.date+' · '+item.retailer+' · '+money(item.total)),node('small',' — '+labels[item.kind]));card.append(head);const comparison=node('div');comparison.className='import-comparison';const left=node('div');left.append(node('h4','Incoming CSV'),detail(x.purchase,x.entries));comparison.append(left);if(item.kind!=='new'){const right=node('div');right.append(node('h4','Existing in cloud'),node('p','Loading comparison…'));comparison.append(right);let loaded=false;card.ontoggle=()=>{if(card.open&&!loaded){loaded=true;existing(item,right);}};}card.append(comparison);items.append(card);}
+ const cancel=button('Cancel import',()=>{if(!busy)dialog.close();});
+ const submit=button('Import selected purchases',async()=>{if(busy)return;busy=true;cancel.disabled=true;for(const c of checks.values())c.disabled=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;update();errorBox.textContent='Importing…';try{const current=(await db.auth.getSession()).data.session;if(current?.user.id!==session.user.id)throw Error('Account changed; reopen import');const chosen=batch.filter(x=>selected.has(x.purchase.id));const approved=suspects.filter(x=>selected.has(x.id)).map(x=>x.id);const {data,error}=await db.rpc('ledgerline_import_reviewed',{batch:chosen,approved});if(error)throw error;dialog.close();await render(current);status('Imported '+data+' of '+chosen.length+' selected purchases. '+(chosen.length-data)+' skipped by final duplicate check.');}catch(e){errorBox.textContent='Import failed: '+e.message;busy=false;cancel.disabled=false;for(const item of review)checks.get(item.id).disabled=item.kind==='existing_id';for(const b of controls.querySelectorAll('button'))b.disabled=false;update();}});
+ controls.append(button('Select all new',()=>selectWhere(x=>x.kind==='new',true)),button('Select all duplicates',()=>selectWhere(x=>x.kind==='exact'||x.kind==='possible',true)),button('Deselect duplicates',()=>selectWhere(x=>x.kind==='exact'||x.kind==='possible',false)),button('Deselect all',()=>selectWhere(()=>true,false)));
+ dialog.append(node('h2','CSV Import Review'),node('p',filename),counts,node('p',['new','possible','exact','existing_id'].map(k=>review.filter(x=>x.kind===k).length+' '+labels[k].toLowerCase()).join(' · ')),node('p','Expand a purchase to compare its expense entries. Existing IDs cannot be imported again.'),controls,items,summary,errorBox,submit,cancel);
+ dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);update();dialog.showModal();
 }
 function editor(p){
  const host=el('history');host.replaceChildren();el('heading').textContent=p?'Edit purchase':'Add purchase';
