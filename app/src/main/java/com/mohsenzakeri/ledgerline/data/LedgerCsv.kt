@@ -7,7 +7,7 @@ import java.time.format.ResolverStyle
 import java.util.Locale
 
 object LedgerCsv {
-    val headers = listOf("Date", "Amount", "Payment Method", "Category", "Secondary-Category", "Necessity", "Retailer", "Details", "More Information")
+    val headers = listOf("Date", "Amount", "Payment Method", "Category", "Secondary-Category", "Necessity", "Retailer", "Details", "More Information", "Purchase ID")
 
     fun normalizeDate(value: String): String {
         val input = value.trim()
@@ -66,7 +66,7 @@ object LedgerCsv {
         val rows = parse(reader)
         if (rows.isEmpty()) return emptyList()
         val header = rows.first().map { if (it.trim().equals("Necessasity", ignoreCase = true)) "Necessity" else it.trim() }
-        require(headers.filter { it != "Payment Method" }.all { it in header }) { "CSV must contain the nine LedgerLine spreadsheet columns" }
+        require(headers.filter { it != "Payment Method" && it != "Purchase ID" }.all { it in header }) { "CSV must contain the nine LedgerLine spreadsheet columns" }
         return rows.drop(1).map { row ->
             (headers + "Person").associateWith { key -> row.getOrElse(header.indexOf(key)) { "" } }
         }
