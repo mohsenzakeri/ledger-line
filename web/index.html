@@ -10,15 +10,15 @@ import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 const db=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 const el=id=>document.getElementById(id), status=t=>el('status').textContent=t;
 const money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
-let generation=0, purchases=[], page="Home", addDraft=null, draftOwner=null;
+let sharedPrefs={}, generation=0, purchases=[], page="Home", addDraft=null, draftOwner=null;
 async function render(session){
  const owner=session?.user.id??null;
- if(owner!==draftOwner){addDraft=null;draftOwner=owner;page='Home';}
+ if(owner!==draftOwner){sharedPrefs={};addDraft=null;draftOwner=owner;page='Home';}
  const g=++generation;el('history').replaceChildren();el('login').hidden=!!session;el('dashboard').hidden=!session;if(!session)return;
  status('Loading purchases…');
  const {data,error}=await db.from('purchases').select('*,expense_entries(*)').is('deleted_at',null).order('date',{ascending:false}).limit(1000);
  if(g!==generation)return;if(error){status(error.message);return;}status('');
- purchases=data; draw();
+ const pref=await db.from('preferences').select('settings').eq('user_id',session.user.id).maybeSingle();if(g!==generation)return;if(!pref.error)sharedPrefs=pref.data?.settings||{}; purchases=data; draw();
 
 }
 const node=(tag,t)=>{const n=document.createElement(tag);if(t!==undefined)n.textContent=t;return n;};
@@ -35,7 +35,13 @@ function draw(){
  if(page==='History'){const search=node('input');search.placeholder='Search retailer, date, category or details';const results=node('div');root.append(search,results);const update=()=>{results.replaceChildren();const m=new Map();for(const p of purchases.filter(p=>[p.retailer,p.date,...lines(p).flatMap(e=>[e.category,e.details,e.payment_method])].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const k=p.date.slice(0,7);if(!m.has(k))m.set(k,[]);m.get(k).push(p);}for(const [k,ps] of m){const d=node('details');d.append(node('summary',k+' · '+money(total(ps))+' · '+ps.length+' purchases'));cards(ps,d);results.append(d);}};search.oninput=update;update();}
  if(page==='Analytics'){root.append(node('h3','All time: '+money(total(purchases))),node('h3','Yearly totals'));groups(purchases,p=>p.date.slice(0,4),root);root.append(node('h3','Monthly totals'));groups(purchases,p=>p.date.slice(0,7),root);root.append(node('h3','Spending by category'));const sums=new Map();for(const p of purchases)for(const e of lines(p))sums.set(e.category,(sums.get(e.category)||0)+Number(e.amount));for(const [k,v] of [...sums].sort((a,b)=>b[1]-a[1])){const a=node('article',k+' · '+money(v));const bar=node('progress');bar.max=Math.max(1,...sums.values());bar.value=v;a.append(bar);root.append(a);}}
  if(page==='Add Purchase')editor(null);
- if(page==='Settings'){root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+ if(page==='Settings'){root.append(preferencePanel());root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+}
+function preferencePanel(){
+ const panel=node('article');panel.append(node('h3','Shared preferences'));
+ for(const [key,label] of [['categories','Categories'],['secondary_categories','Secondary categories'],['payment_methods','Payment methods']]){
+ const input=node('input');input.placeholder='New '+label.toLowerCase();panel.append(node('p',label+': '+(sharedPrefs[key]||[]).join(', ')),input,button('Add',async()=>{const v=input.value.trim();if(!v)return;const patch={[key]:[v]};if(key==='payment_methods')patch.unhide_payment_methods=[v.toLowerCase()];const {data,error}=await db.rpc('ledgerline_merge_preferences',{patch});if(error)status(error.message);else{sharedPrefs=data;draw();}}));
+ }return panel;
 }
 function parseCsv(text){
  const rows=[];let row=[],field='',quoted=false,closed=false;
@@ -80,10 +86,14 @@ function chooseCsv(){
  const canonical=group.map(r=>[r.Date.trim(),r.Retailer.trim(),String(Math.round(Number(r.Amount)*100)),r.Category,r['Secondary-Category'],r.Necessity.trim(),r.Details,r['More Information'],r.Person||'',(r['Payment Method']||'').trim(),(r['Purchase ID']||'').trim()].map(field).join('')).sort().map(field).join('');
  const pid=await stableId(session.user.id+':csv:v2:'+canonical);
  const entries=await Promise.all(group.map(async(r,i)=>({id:await stableId(pid+':'+i),amount:Number(r.Amount),category:r.Category,secondary_category:r['Secondary-Category'],necessity:r.Necessity.trim()?Number(r.Necessity):null,details:r.Details,more_information:r['More Information'],legacy_person:r.Person||'',payment_method:(r['Payment Method']||'').trim(),position:i})));
- batch.push({purchase:{id:pid,date:first.Date.trim(),retailer:first.Retailer.trim(),receipt_total:entries.reduce((a,e)=>a+Math.round(e.amount*100),0)/100},entries});
+ batch.push({source_id:(first["Purchase ID"]||"").trim(),purchase:{id:pid,date:first.Date.trim(),retailer:first.Retailer.trim(),receipt_total:entries.reduce((a,e)=>a+Math.round(e.amount*100),0)/100},entries});
  }
  if(!confirm('Import '+batch.length+' purchases from '+rows.length+' expense lines?'))return;
- status('Importing…');const {data,error}=await db.rpc('ledgerline_import_csv',{batch});if(error)throw error;
+ const review=await db.rpc('ledgerline_csv_review',{batch});if(review.error)throw review.error;
+ const approved=[];for(const item of review.data.filter(x=>x.kind==='exact'||x.kind==='possible')){if(confirm(item.kind+' duplicate: '+item.date+' · '+item.retailer+' · '+money(item.total)+'\nImport as a separate purchase?'))approved.push(item.id);}
+ const skipped=review.data.filter(x=>x.kind==='existing_id').length;
+ if(!confirm('Import new and approved purchases? '+skipped+' existing IDs will be skipped.'))return;
+ status('Importing…');const {data,error}=await db.rpc('ledgerline_import_reviewed',{batch,approved});if(error)throw error;
  await render(session);status('Imported '+data+' new purchases.');
  }catch(e){status('Import failed: '+e.message);}
  };input.click();
@@ -113,7 +123,7 @@ function editor(p){
  const list=node('div');root.append(list);let drafts=[];
  const suggestionLists=new Map();
  function suggest(input,key){let dl=suggestionLists.get(key);if(!dl){dl=node('datalist');dl.id='suggest-'+crypto.randomUUID();suggestionLists.set(key,dl);root.append(dl);}input.setAttribute('list',dl.id);input.autocomplete='off';}
- function refreshSuggestions(){const entries=purchases.flatMap(lines);const values={retailer:purchases.map(p=>p.retailer),category:entries.map(e=>e.category),secondary:entries.map(e=>e.secondary_category),method:entries.map(e=>e.payment_method)};for(const [key,dl] of suggestionLists){const unique=new Map();for(const v of values[key]){const t=String(v??'').trim();if(t&&!unique.has(t.toLowerCase()))unique.set(t.toLowerCase(),t);}dl.replaceChildren(...[...unique.values()].sort((a,b)=>a.localeCompare(b)).map(v=>{const o=node('option');o.value=v;return o;}));}}
+ function refreshSuggestions(){const entries=purchases.flatMap(lines);const values={retailer:purchases.map(p=>p.retailer),category:[...entries.map(e=>e.category),...(sharedPrefs.categories||[])],secondary:[...entries.map(e=>e.secondary_category),...(sharedPrefs.secondary_categories||[])],method:[...entries.map(e=>e.payment_method),...(sharedPrefs.payment_methods||[])].filter(v=>!(sharedPrefs.hidden_payment_methods||[]).includes(String(v).toLowerCase()))};for(const [key,dl] of suggestionLists){const unique=new Map();for(const v of values[key]){const t=String(v??'').trim();if(t&&!unique.has(t.toLowerCase()))unique.set(t.toLowerCase(),t);}dl.replaceChildren(...[...unique.values()].sort((a,b)=>a.localeCompare(b)).map(v=>{const o=node('option');o.value=v;return o;}));}}
  root.refreshSuggestions=refreshSuggestions;suggest(retailer,'retailer');suggest(method,'method');
  function recalculate(){if(!drafts.length)return;const cents=v=>Math.round(Number(v)*100);drafts.forEach((d,i)=>{d.amount.readOnly=i===0;d.amount.title=i===0?'Calculated from receipt total minus other sections':'';});const remaining=cents(receipt.value)-drafts.slice(1).reduce((a,d)=>a+cents(d.amount.value),0);drafts[0].amount.value=receipt.value&&Number.isFinite(remaining)?(remaining/100).toFixed(2):'';}
  receipt.addEventListener('input',recalculate);
