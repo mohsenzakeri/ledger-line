@@ -52,7 +52,7 @@ function draw(){
 let analyticsMonth='', hiddenCategories=new Set(), analyticsYear=new Date().getFullYear(), analyticsTab='Monthly';
 function analytics(root){
  const byMonth=new Map(),categories=new Set();
- for(const p of purchases){const m=p.date.slice(0,7);if(!byMonth.has(m))byMonth.set(m,new Map());const sums=byMonth.get(m);for(const e of lines(p)){const k=e.category.trim()||'Uncategorized';categories.add(k);sums.set(k,(sums.get(k)||0)+Math.round(Number(e.amount)*100));}}
+ for(const p of purchases){const m=p.date.slice(0,7);if(!byMonth.has(m))byMonth.set(m,new Map());const sums=byMonth.get(m);for(const e of lines(p)){const raw=String(e.category??'').trim().toLowerCase()||'uncategorized';const k=raw.charAt(0).toUpperCase()+raw.slice(1);categories.add(k);sums.set(k,(sums.get(k)||0)+Math.round(Number(e.amount)*100));}}
  const keys=[...categories].sort(),months=[...byMonth.keys()].sort();
  const shift=(m,n)=>{const [y,v]=m.split('-').map(Number);const d=new Date(Date.UTC(y,v-1+n,1));return d.toISOString().slice(0,7);};
  const label=m=>new Date(m+'-01T12:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
@@ -81,7 +81,7 @@ function analytics(root){
 function preferencePanel(){
  const panel=node('article');panel.append(node('h3','Shared preferences'));
  for(const [key,label] of [['categories','Categories'],['secondary_categories','Secondary categories'],['payment_methods','Payment methods']]){
- const input=node('input');input.placeholder='New '+label.toLowerCase();panel.append(node('p',label+': '+(sharedPrefs[key]||[]).join(', ')),input,button('Add',async()=>{const v=input.value.trim();if(!v)return;const patch={[key]:[v]};if(key==='payment_methods')patch.unhide_payment_methods=[v.toLowerCase()];const {data,error}=await db.rpc('ledgerline_merge_preferences',{patch});if(error)status(error.message);else{sharedPrefs=data;draw();}}));
+ const input=node('input');input.placeholder='New '+label.toLowerCase();panel.append(node('p',label+': '+[...new Map((sharedPrefs[key]||[]).map(v=>[v.trim().toLowerCase(),v])).values()].join(', ')),input,button('Add',async()=>{const v=input.value.trim();if(!v)return;if(key!=='payment_methods'&&(sharedPrefs[key]||[]).some(x=>x.trim().toLowerCase()===v.toLowerCase())){status('Category already exists');return;}const patch={[key]:[v]};if(key==='payment_methods')patch.unhide_payment_methods=[v.toLowerCase()];const {data,error}=await db.rpc('ledgerline_merge_preferences',{patch});if(error)status(error.message);else{sharedPrefs=data;draw();}}));
  }return panel;
 }
 function parseCsv(text){
