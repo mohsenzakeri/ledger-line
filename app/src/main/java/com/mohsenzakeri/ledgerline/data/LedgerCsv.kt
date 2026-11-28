@@ -17,9 +17,9 @@ object LedgerCsv {
     }
 
     fun parseAmount(value: String): Double? {
-        val input = value.trim().removePrefix("$").trim()
-        if (!Regex("""(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?""").matches(input)) return null
-        return input.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        val input = value.trim().replace("$", "").trim()
+        if (!Regex("""[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?""").matches(input)) return null
+        return input.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
     fun encode(rows: List<List<String>>): String = buildString {
@@ -66,9 +66,9 @@ object LedgerCsv {
         val rows = parse(reader)
         if (rows.isEmpty()) return emptyList()
         val header = rows.first().map { if (it.trim().equals("Necessasity", ignoreCase = true)) "Necessity" else it.trim() }
-        require(headers.filter { it != "Payment Method" && it != "Purchase ID" }.all { it in header }) { "CSV must contain the nine LedgerLine spreadsheet columns" }
+        require(listOf("Date", "Amount", "Retailer").all { it in header }) { "CSV must contain the nine LedgerLine spreadsheet columns" }
         return rows.drop(1).map { row ->
-            (headers + "Person").associateWith { key -> row.getOrElse(header.indexOf(key)) { "" } }
+            (headers + "Person").associateWith { key -> row.getOrElse(header.indexOf(key)) { "" } }.let { fields -> fields + ("Payment Method" to fields.getValue("Payment Method").ifBlank { fields.getValue("Person") }) }
         }
     }
 }
