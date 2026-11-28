@@ -54,9 +54,10 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
                 Text(k.replaceFirstChar { it.titlecase() }+" · "+money(v)); if(tab==1) Text("Monthly average: "+money(v/denominator),style=MaterialTheme.typography.bodySmall)
             } } }
         } else {
+            item { val excluded=data.keys.filter { m -> runCatching { kotlin.math.abs(YearMonth.parse(m).year-now.year)>20 }.getOrDefault(true) }; if(excluded.isNotEmpty()) Text("Trend chart excludes unusual dates: "+excluded.sorted().joinToString()+". Monthly and yearly totals retain them.") }
             item { Row { TextButton(onClick={hidden=emptySet()}) { Text("Show all") };TextButton(onClick={hidden=cats.toSet()}) { Text("Hide all") } } }
             item {
-                val first=data.keys.minOrNull();val last=data.keys.maxOrNull()
+                val validMonths=data.keys.filter { m -> runCatching { kotlin.math.abs(YearMonth.parse(m).year-now.year)<=20 }.getOrDefault(false) };val first=validMonths.minOrNull();val last=validMonths.maxOrNull()
                 if(first==null || last==null || cats.all { it in hidden }) Text("No selected data") else {
                     val ms=generateSequence(YearMonth.parse(first)) { it.plusMonths(1) }.takeWhile { it<=YearMonth.parse(last) }.map { it.toString() }.toList()
                     val visible=cats.filter { it !in hidden }
