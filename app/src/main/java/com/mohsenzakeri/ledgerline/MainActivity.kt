@@ -250,7 +250,9 @@ private fun LedgerLineApp(dao: LedgerDao) {
         if (uri != null) scope.launch {
             try {
                 val byId = dao.getAllPurchases().associateBy { it.id }
-                val rows = dao.getAllEntries().mapNotNull { e ->
+                val rows = dao.getAllEntries()
+                    .sortedWith(compareBy({ byId[it.purchaseId]?.date.orEmpty() }, { it.purchaseId }, { it.id }))
+                    .mapNotNull { e ->
                     val p = byId[e.purchaseId] ?: return@mapNotNull null
                     listOf(p.date, e.amount.toString(), e.paymentMethod, e.category, e.secondaryCategory,
                         e.necessity?.toString() ?: "", p.retailer, e.details, e.moreInformation)
