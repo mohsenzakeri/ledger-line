@@ -55,14 +55,13 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
             } } }
         } else {
             item { Row { TextButton(onClick={hidden=emptySet()}) { Text("Show all") };TextButton(onClick={hidden=cats.toSet()}) { Text("Hide all") } } }
-            item { Column { cats.forEach { k -> Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=k !in hidden,onCheckedChange={checked -> hidden=if(checked) hidden-k else hidden+k});Text(k,color=colors.getValue(k)) } } } }
             item {
                 val first=data.keys.minOrNull();val last=data.keys.maxOrNull()
                 if(first==null || last==null || cats.all { it in hidden }) Text("No selected data") else {
                     val ms=generateSequence(YearMonth.parse(first)) { it.plusMonths(1) }.takeWhile { it<=YearMonth.parse(last) }.map { it.toString() }.toList()
                     val visible=cats.filter { it !in hidden }
-                    val vals=visible.flatMap { k -> ms.map { data[it]?.get(k) ?: 0.0 } }
-                    val lo=minOf(0.0,vals.minOrNull() ?: 0.0);val hi=maxOf(1.0,vals.maxOrNull() ?: 1.0)
+                    var lo=0.0;var hi=1.0
+                    for(k in visible) for(m in ms) { val v=data[m]?.get(k) ?: 0.0; if(v.isFinite()){lo=minOf(lo,v);hi=maxOf(hi,v)} }
                     Column(Modifier.horizontalScroll(rememberScrollState())) {
                         Canvas(Modifier.width(maxOf(340,ms.size*65+80).dp).height(300.dp)) {
                             val l=76.dp.toPx();val r=24.dp.toPx();val t=16.dp.toPx();val b=42.dp.toPx()
@@ -77,6 +76,8 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
                     }
                 }
             }
+            item { Text("Categories ("+cats.count { it !in hidden }+" of "+cats.size+" selected)",style=MaterialTheme.typography.titleMedium) }
+            items(cats.size) { i -> val k=cats[i]; Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=k !in hidden,onCheckedChange={checked -> hidden=if(checked) hidden-k else hidden+k});Text(k,color=colors.getValue(k)) } }
         }
     }
 }
