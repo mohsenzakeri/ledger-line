@@ -313,12 +313,15 @@ private fun LedgerLineApp(dao: LedgerDao) {
             } catch (e: Exception) { message = "Receipt photo failed: " + e.message }
         }
     }
+    var dateWarnings by remember { mutableStateOf(listOf<String>()) }
+    var confirmedDate by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<Pair<org.json.JSONArray,org.json.JSONArray>?>(null) }
     var approvedImports by remember { mutableStateOf(setOf<String>()) }
     pendingImport?.let { (batch,review) ->
         AlertDialog(onDismissRequest = { pendingImport = null },
-            title = { Text("Review CSV import") },
+            title = { Text(if(dateWarnings.isEmpty()) "Review CSV import" else "Warning: unusual CSV dates") },
             text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                if(dateWarnings.isNotEmpty()) { Text("Dates more than 20 calendar years from today. Cancel to correct the CSV, or explicitly accept these dates."); dateWarnings.take(20).forEach { Text(it) }; if(dateWarnings.size>20) Text("And "+(dateWarnings.size-20)+" more") }
                 for (i in 0 until review.length()) {
                     val item = review.getJSONObject(i)
                     val kind = item.getString("kind")
@@ -343,7 +346,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     } catch (e: Exception) { message = "Import or refresh failed: " + e.message }
                     finally { cloudBusy = false }
                 }
-            }) { Text("Import new and approved") } },
+            }) { Text(if(dateWarnings.isEmpty()) "Import new and approved" else "Accept dates and import") } },
             dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } })
     }
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -363,6 +366,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     require(necessityText.isBlank() || necessityText.toIntOrNull() in 0..5) { "Invalid necessity on CSV row " + (index + 2) }
                     (row + ("Date" to normalizedDate)) to amount
                 }
+                dateWarnings = validated.mapIndexedNotNull { i,(row,_) -> val d=LocalDate.parse(row.getValue("Date")); if(kotlin.math.abs(d.year-LocalDate.now().year)>20) "CSV row "+(i+2)+": "+d else null }
                 approvedImports = emptySet()
                 pendingImport = withContext(Dispatchers.IO) { cloud.prepareCsv(validated) }
             } catch (e: Exception) { message = "Import failed: ${e.message}" }
@@ -831,10 +835,15 @@ private fun LedgerLineApp(dao: LedgerDao) {
                             style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = {
-                                val valid = date.isNotBlank() && allValid
+                                val parsedDate=runCatching { LocalDate.parse(date) }.getOrNull()
+                                val valid = parsedDate != null && allValid
                                 if (!valid) {
                                     message = "Check receipt total and amounts on lines 2 onward. The first line is automatic."
+                                } else if (kotlin.math.abs(parsedDate!!.year-LocalDate.now().year)>20 && confirmedDate!=date) {
+                                    message="Warning: unusual date "+date+". More than 20 calendar years from today. Press Save again to confirm, or correct the date."
+                                    confirmedDate=date
                                 } else {
+                                    confirmedDate=null
                                     scope.launch {
                                       try {
                                         require(cloudReady && !cloudBusy) { "Connect to cloud first" }
