@@ -33,6 +33,18 @@ object CloudUpload {
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
     }
+    internal fun downloadReceipt(path: String, token: String): ByteArray {
+        val encoded = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it,"UTF-8").replace("+","%20") }
+        val c = URL(base + "/storage/v1/object/authenticated/receipts/" + encoded).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 20000
+            c.readTimeout = 60000
+            c.setRequestProperty("apikey",key)
+            c.setRequestProperty("Authorization","Bearer " + token)
+            check(c.responseCode in 200..299) { "Receipt download failed" }
+            return c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
     internal fun post(path: String, token: String?, body: JSONObject, upsert: Boolean = false) =
         request(path, token, body.toString().toByteArray(Charsets.UTF_8), upsert = upsert)
     suspend fun upload(context: Context, dao: LedgerDao, email: String, password: String): Int {
