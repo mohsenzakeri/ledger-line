@@ -247,6 +247,8 @@ private fun LedgerLineApp(dao: LedgerDao) {
     }
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
+            if (!cloudReady || cloudBusy) { message = "Connect to cloud before importing"; return@launch }
+            cloudBusy = true
             try {
                 val parsed = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)!!.bufferedReader().use { LedgerCsv.readRows(it) }
@@ -261,9 +263,11 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     require(necessityText.isBlank() || necessityText.toIntOrNull() in 1..5) { "Invalid necessity on CSV row " + (index + 2) }
                     (row + ("Date" to normalizedDate)) to amount
                 }
-                error("CSV import temporarily disabled during cloud transition")
-                message = "Imported " + validated.size + " rows"
+                val count = withContext(Dispatchers.IO) { cloud.importCsv(validated) }
+                message = "Imported " + count + " new purchases to cloud"
+                try { withContext(Dispatchers.IO) { cloud.refresh() } } catch (e: Exception) { message += "; cache refresh pending" }
             } catch (e: Exception) { message = "Import failed: ${e.message}" }
+            finally { cloudBusy = false }
         }
     }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -379,7 +383,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { importCsv.launch(arrayOf("text/*", "application/csv")) }) { Text("Import CSV") }
+                            OutlinedButton(enabled = cloudReady && !cloudBusy, onClick = { importCsv.launch(arrayOf("text/*", "application/csv")) }) { Text("Import CSV") }
                             OutlinedButton(onClick = { exportCsv.launch("ledgerline.csv") }) { Text("Export CSV") }
                         }
                         if (message.isNotBlank()) Text(message)
@@ -560,7 +564,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Your data", style = MaterialTheme.typography.titleMedium)
                                 Text("Stored locally on this device. Export a CSV to make your own backup.")
-                                OutlinedButton(onClick = { importCsv.launch(arrayOf("text/*", "application/csv")) }) { Text("Import spreadsheet CSV") }
+                                OutlinedButton(enabled = cloudReady && !cloudBusy, onClick = { importCsv.launch(arrayOf("text/*", "application/csv")) }) { Text("Import spreadsheet CSV") }
                                 OutlinedButton(onClick = { exportCsv.launch("ledgerline-backup.csv") }) { Text("Export CSV backup") }
                                 if (message.isNotBlank()) Text(message)
                             }
