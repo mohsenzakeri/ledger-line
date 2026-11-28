@@ -153,15 +153,19 @@ private fun LedgerLineApp(dao: LedgerDao) {
     val context = LocalContext.current
     val cloud = remember { CloudCache(context.applicationContext) }
     var cloudReady by remember { mutableStateOf(false) }
-    LaunchedEffect(cloudReady) {
-        while (cloudReady) {
-            kotlinx.coroutines.delay(30000)
+    LaunchedEffect(Unit) {
+        while (true) {
             if (!cloudBusy && screen != "add" && deleteId == null) {
                 cloudBusy = true
-                try { withContext(Dispatchers.IO) { cloud.refresh() } }
-                catch (e: Exception) { cloudReady = false; message = "Cloud disconnected. Sign in again." }
+                try {
+                    val connected = withContext(Dispatchers.IO) {
+                        if (cloudReady || cloud.restore()) { cloud.refresh(); true } else false
+                    }
+                    cloudReady = connected
+                } catch (e: Exception) { cloudReady = false }
                 finally { cloudBusy = false }
             }
+            kotlinx.coroutines.delay(30000)
         }
     }
     val preferences = remember { context.getSharedPreferences("ledgerline_preferences", android.content.Context.MODE_PRIVATE) }
@@ -766,6 +770,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                     }
                                 }
                             },
+                            enabled = cloudReady && !cloudBusy,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (editingId == null) "Save purchase" else "Save changes") }
                         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
