@@ -153,19 +153,34 @@ private fun LedgerLineApp(dao: LedgerDao) {
     val context = LocalContext.current
     val cloud = remember { CloudCache(context.applicationContext) }
     var cloudReady by remember { mutableStateOf(false) }
+    var syncError by remember { mutableStateOf<String?>(null) }
+    var lastSync by remember { mutableStateOf<String?>(null) }
+    val syncRequests = remember { kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) syncRequests.trySend(Unit)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(screen) {
+        if (screen != "add") syncRequests.trySend(Unit)
+    }
     LaunchedEffect(Unit) {
         while (true) {
-            if (!cloudBusy && screen != "add" && deleteId == null) {
+            if (!cloudBusy && screen != "add" && deleteId == null &&
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 cloudBusy = true
                 try {
-                    val connected = withContext(Dispatchers.IO) {
-                        if (cloudReady || cloud.restore()) { cloud.refresh(); true } else false
-                    }
-                    cloudReady = connected
-                } catch (e: Exception) { cloudReady = false }
+                    cloudReady = withContext(Dispatchers.IO) { cloud.reconnectAndRefresh() }
+                    syncError = null
+                    if (cloudReady) lastSync = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { cloudReady = false; syncError = e.message ?: "Connection unavailable" }
                 finally { cloudBusy = false }
             }
-            kotlinx.coroutines.delay(30000)
+            kotlinx.coroutines.withTimeoutOrNull(if (cloudReady) 15000L else 5000L) { syncRequests.receive() }
         }
     }
     val preferences = remember { context.getSharedPreferences("ledgerline_preferences", android.content.Context.MODE_PRIVATE) }
@@ -611,7 +626,10 @@ private fun LedgerLineApp(dao: LedgerDao) {
                         Card {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Cloud backup & sync", style = MaterialTheme.typography.titleMedium)
-                                Text(if (cloudReady) "Cloud connected" else "Offline read-only. Sign in to make changes.")
+                                Text(if (cloudReady) "Cloud connected" else "Offline read-only. Retrying connection automatically.")
+                                lastSync?.let { Text("Last successful sync: " + it) }
+                                syncError?.let { Text("Sync error: " + it) }
+                                OutlinedButton(enabled = !cloudBusy, onClick = { syncRequests.trySend(Unit) }) { Text("Sync now") }
                                 OutlinedTextField(value = cloudEmail, onValueChange = { cloudEmail = it }, label = { Text("Email") }, singleLine = true, enabled = !cloudBusy)
                                 OutlinedTextField(value = cloudPassword, onValueChange = { cloudPassword = it }, label = { Text("Password") }, singleLine = true, enabled = !cloudBusy, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                                 Button(enabled = !cloudBusy && cloudEmail.isNotBlank() && cloudPassword.isNotBlank(), onClick = {
@@ -623,6 +641,8 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                         try {
                                             withContext(Dispatchers.IO) { cloud.login(email, password) }
                                             cloudReady = true
+                                            syncError = null
+                                            lastSync = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
                                             message = "Cloud connected"
                                         } catch (e: Exception) { cloudReady = false; message = "Connection failed: " + e.message }
                                         finally { cloudBusy = false }
