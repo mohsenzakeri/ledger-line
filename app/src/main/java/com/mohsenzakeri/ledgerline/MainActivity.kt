@@ -151,6 +151,19 @@ private fun LedgerLineApp(dao: LedgerDao) {
     var cloudBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val cloud = remember { CloudCache(context.applicationContext) }
+    var cloudReady by remember { mutableStateOf(false) }
+    LaunchedEffect(cloudReady) {
+        while (cloudReady) {
+            kotlinx.coroutines.delay(30000)
+            if (!cloudBusy && screen != "add" && deleteId == null) {
+                cloudBusy = true
+                try { withContext(Dispatchers.IO) { cloud.refresh() } }
+                catch (e: Exception) { cloudReady = false; message = "Cloud disconnected. Sign in again." }
+                finally { cloudBusy = false }
+            }
+        }
+    }
     val preferences = remember { context.getSharedPreferences("ledgerline_preferences", android.content.Context.MODE_PRIVATE) }
     val defaultCategories = listOf("bills", "administration", "groceries", "food", "health", "snacks", "transportation", "entertainment", "home", "clothes", "vacation", "decoration", "wedding", "beauty", "socializing")
     var categories by remember { mutableStateOf(preferences.getString("categories", defaultCategories.joinToString("\n"))!!.lines().filter { it.isNotBlank() }) }
@@ -244,7 +257,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     require(necessityText.isBlank() || necessityText.toIntOrNull() in 1..5) { "Invalid necessity on CSV row " + (index + 2) }
                     (row + ("Date" to normalizedDate)) to amount
                 }
-                withContext(Dispatchers.IO) { dao.importCsvRows(validated) }
+                error("CSV import temporarily disabled during cloud transition")
                 message = "Imported " + validated.size + " rows"
             } catch (e: Exception) { message = "Import failed: ${e.message}" }
         }
@@ -299,7 +312,13 @@ private fun LedgerLineApp(dao: LedgerDao) {
         confirmButton = { TextButton(onClick = {
             val id = deleteId!!
             deleteId = null
-            scope.launch { dao.deletePurchase(id); message = "Purchase deleted" }
+            scope.launch {
+                if (!cloudReady || cloudBusy) { message = "Connect to cloud first"; return@launch }
+                cloudBusy = true
+                try { withContext(Dispatchers.IO) { cloud.delete(id); cloud.refresh() }; message = "Purchase deleted" }
+                catch (e: Exception) { message = "Delete failed: " + e.message }
+                finally { cloudBusy = false }
+            }
         }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } }
     )
@@ -572,7 +591,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                         Card {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Cloud backup & sync", style = MaterialTheme.typography.titleMedium)
-                                Text("Upload your existing purchases to your private LedgerLine account. This is a one-way upload, not full synchronization.")
+                                Text(if (cloudReady) "Cloud connected" else "Offline read-only. Sign in to make changes.")
                                 OutlinedTextField(value = cloudEmail, onValueChange = { cloudEmail = it }, label = { Text("Email") }, singleLine = true, enabled = !cloudBusy)
                                 OutlinedTextField(value = cloudPassword, onValueChange = { cloudPassword = it }, label = { Text("Password") }, singleLine = true, enabled = !cloudBusy, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                                 Button(enabled = !cloudBusy && cloudEmail.isNotBlank() && cloudPassword.isNotBlank(), onClick = {
@@ -582,12 +601,13 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                     cloudBusy = true
                                     scope.launch {
                                         try {
-                                            val count = withContext(Dispatchers.IO) { CloudUpload.upload(context, dao, email, password) }
-                                            message = "Uploaded " + count + " purchases. Refresh LedgerLine Web."
-                                        } catch (e: Exception) { message = "Upload failed: " + e.message }
+                                            withContext(Dispatchers.IO) { cloud.login(email, password) }
+                                            cloudReady = true
+                                            message = "Cloud connected"
+                                        } catch (e: Exception) { cloudReady = false; message = "Connection failed: " + e.message }
                                         finally { cloudBusy = false }
                                     }
-                                }) { Text(if (cloudBusy) "Uploading…" else "Upload to cloud") }
+                                }) { Text(if (cloudBusy) "Connecting…" else "Connect to cloud") }
                             }
                         }
                     }
@@ -733,14 +753,16 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                 } else {
                                     scope.launch {
                                       try {
-                                        val id = editingId ?: dao.insertPurchase(PurchaseEntity(date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto))
+                                        require(cloudReady && !cloudBusy) { "Connect to cloud first" }
+                                        cloudBusy = true
+                                        val id = editingId ?: 0L
                                         val prior = if (editingId != null) dao.getEntries(id) else emptyList()
                                         val entries = lines.mapIndexed { index, line -> ExpenseEntryEntity(purchaseId = id, amount = (if (index == 0) computedFirstAmount!! else lineAmounts[index - 1]!!).toDouble(), category = line.category.trim(), secondaryCategory = line.secondary.trim(), necessity = line.necessity, details = line.details, moreInformation = line.notes, legacyPerson = prior.getOrNull(index)?.legacyPerson ?: "", paymentMethod = (line.paymentMethod ?: purchasePaymentMethod).trim()) }
-                                        if (editingId != null) dao.replacePurchase(PurchaseEntity(id = id, date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto), entries)
-                                        else dao.insertEntries(entries)
+                                        withContext(Dispatchers.IO) { cloud.save(PurchaseEntity(id = id, date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto), entries); cloud.refresh() }
                                         editingId = null
                                         date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; purchasePaymentMethod = ""; lines = listOf(DraftLine()); message = "Purchase saved."; screen = "home"
                                       } catch (e: Exception) { message = "Save failed: " + (e.message ?: "Unknown error") }
+                                      finally { cloudBusy = false }
                                     }
                                 }
                             },
