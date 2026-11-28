@@ -148,6 +148,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
     var message by remember { mutableStateOf("") }
     var cloudEmail by remember { mutableStateOf("") }
     var cloudPassword by remember { mutableStateOf("") }
+    var confirmUndo by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -439,6 +440,16 @@ private fun LedgerLineApp(dao: LedgerDao) {
         }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } }
     )
+    if (confirmUndo) AlertDialog(onDismissRequest={confirmUndo=false},title={Text("Undo last action?")},text={Text("Undo the most recent cloud purchase action, including actions from another device.")},confirmButton={TextButton(onClick={
+        confirmUndo=false
+        scope.launch {
+            if (!cloudReady || cloudBusy) return@launch
+            cloudBusy=true
+            try { val action=withContext(Dispatchers.IO) { val a=cloud.undoLast();cloud.refresh();a };message="Undid last "+action }
+            catch(e:Exception){message="Undo: "+e.message}
+            finally{cloudBusy=false}
+        }
+    }){Text("Undo")}},dismissButton={TextButton(onClick={confirmUndo=false}){Text("Cancel")}})
     MaterialTheme(colorScheme = lightColorScheme(
         primary = androidx.compose.ui.graphics.Color(0xFF176B5B),
         secondary = androidx.compose.ui.graphics.Color(0xFF64877E),
@@ -447,6 +458,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
         Scaffold(
             topBar = {
                 TopAppBar(
+                    actions = { TextButton(enabled=cloudReady && !cloudBusy && screen!="add",onClick={confirmUndo=true}) { Text("Undo") } },
                     title = {
                         Column {
                             Text("LedgerLine", fontWeight = FontWeight.Bold)
