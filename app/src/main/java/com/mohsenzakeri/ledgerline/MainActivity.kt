@@ -193,12 +193,63 @@ private fun LedgerLineApp(dao: LedgerDao) {
     val allEntries by dao.observeAllEntries().collectAsStateWithLifecycle(emptyList())
     var customMethods by remember { mutableStateOf(preferences.getStringSet("payment_methods", emptySet())!!.toSet()) }
     var hiddenMethods by remember { mutableStateOf(preferences.getStringSet("hidden_payment_methods", emptySet())!!.toSet()) }
+    var preferenceError by remember { mutableStateOf<String?>(null) }
+    var preferenceRevision by remember { mutableStateOf(0) }
+    val prefQueue = remember { mutableListOf<org.json.JSONObject>() }
+    fun queuePreference(key: String, value: String, unhide: Boolean = false) {
+        val patch = org.json.JSONObject().put(key,org.json.JSONArray(listOf(value)))
+        if (unhide) patch.put("unhide_payment_methods",org.json.JSONArray(listOf(value.lowercase())))
+        prefQueue.add(patch)
+        preferences.edit().putString("pending_cloud_preferences",org.json.JSONArray(prefQueue).toString()).apply()
+        preferenceRevision++
+    }
+    LaunchedEffect(Unit) {
+        val pending = org.json.JSONArray(preferences.getString("pending_cloud_preferences","[]"))
+        for (i in 0 until pending.length()) prefQueue.add(pending.getJSONObject(i))
+        if (!preferences.getBoolean("cloud_preferences_seeded",false)) {
+            prefQueue.add(org.json.JSONObject().put("categories",org.json.JSONArray(categories))
+                .put("secondary_categories",org.json.JSONArray(secondaryCategories))
+                .put("payment_methods",org.json.JSONArray(customMethods.toList()))
+                .put("hidden_payment_methods",org.json.JSONArray(hiddenMethods.toList())))
+        }
+        preferenceRevision++
+    }
+    LaunchedEffect(cloudReady, lastSync, preferenceRevision, screen) {
+        if (cloudReady && !cloudBusy && screen != "add") {
+            cloudBusy = true
+            try {
+                var result = withContext(Dispatchers.IO) { cloud.mergePreferences(org.json.JSONObject()) }
+                while (prefQueue.isNotEmpty()) {
+                    val patch = prefQueue.first()
+                    result = withContext(Dispatchers.IO) { cloud.mergePreferences(patch) }
+                    prefQueue.removeAt(0)
+                    preferences.edit().putString("pending_cloud_preferences",org.json.JSONArray(prefQueue).toString()).apply()
+                }
+                fun values(key: String): List<String> {
+                    val arr = result.optJSONArray(key) ?: return emptyList()
+                    return (0 until arr.length()).map { arr.getString(it) }
+                }
+                categories = (categories + values("categories")).distinctBy { it.lowercase() }
+                secondaryCategories = (secondaryCategories + values("secondary_categories")).distinctBy { it.lowercase() }
+                customMethods = values("payment_methods").toSet()
+                hiddenMethods = values("hidden_payment_methods").toSet()
+                preferences.edit().putString("categories",categories.joinToString("\n"))
+                    .putString("secondary_categories",secondaryCategories.joinToString("\n"))
+                    .putStringSet("payment_methods",customMethods).putStringSet("hidden_payment_methods",hiddenMethods)
+                    .putBoolean("cloud_preferences_seeded",true).apply()
+                preferenceError = null
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { preferenceError = e.message }
+            finally { cloudBusy = false }
+        }
+    }
     val paymentMethods = (allEntries.map { it.paymentMethod.trim() } + customMethods)
         .filter { it.isNotBlank() && it.lowercase() !in hiddenMethods }
         .distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
     fun addPaymentMethod(value: String) {
         val cleaned = value.trim()
         if (cleaned.isNotBlank()) {
+            queuePreference("payment_methods",cleaned,true)
             customMethods = customMethods + cleaned
             hiddenMethods = hiddenMethods - cleaned.lowercase()
             preferences.edit().putStringSet("payment_methods", customMethods).putStringSet("hidden_payment_methods", hiddenMethods).apply()
@@ -206,6 +257,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
     }
     fun removePaymentMethod(value: String) {
         customMethods = customMethods.filterNot { it.equals(value, true) }.toSet()
+        queuePreference("hidden_payment_methods",value.lowercase())
         hiddenMethods = hiddenMethods + value.lowercase()
         preferences.edit().putStringSet("payment_methods", customMethods).putStringSet("hidden_payment_methods", hiddenMethods).apply()
     }
@@ -260,6 +312,39 @@ private fun LedgerLineApp(dao: LedgerDao) {
             } catch (e: Exception) { message = "Receipt photo failed: " + e.message }
         }
     }
+    var pendingImport by remember { mutableStateOf<Pair<org.json.JSONArray,org.json.JSONArray>?>(null) }
+    var approvedImports by remember { mutableStateOf(setOf<String>()) }
+    pendingImport?.let { (batch,review) ->
+        AlertDialog(onDismissRequest = { pendingImport = null },
+            title = { Text("Review CSV import") },
+            text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                for (i in 0 until review.length()) {
+                    val item = review.getJSONObject(i)
+                    val kind = item.getString("kind")
+                    val id = item.getString("id")
+                    if (kind == "exact" || kind == "possible") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = id in approvedImports, onCheckedChange = { checked -> approvedImports = if (checked) approvedImports + id else approvedImports - id })
+                            Text(kind + ": " + item.getString("date") + " · " + item.getString("retailer") + " · $" + item.getString("total"))
+                        }
+                    } else Text(kind + ": " + item.getString("retailer") + " · " + item.getString("date"))
+                }
+            } },
+            confirmButton = { TextButton(enabled = !cloudBusy, onClick = {
+                val approved = org.json.JSONArray(approvedImports.toList())
+                pendingImport = null
+                cloudBusy = true
+                scope.launch {
+                    try {
+                        val count = withContext(Dispatchers.IO) { cloud.importReviewed(batch,approved) }
+                        message = "Imported " + count + " new purchases"
+                        withContext(Dispatchers.IO) { cloud.refresh() }
+                    } catch (e: Exception) { message = "Import or refresh failed: " + e.message }
+                    finally { cloudBusy = false }
+                }
+            }) { Text("Import new and approved") } },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } })
+    }
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             if (!cloudReady || cloudBusy) { message = "Connect to cloud before importing"; return@launch }
@@ -278,9 +363,8 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     require(necessityText.isBlank() || necessityText.toIntOrNull() in 1..5) { "Invalid necessity on CSV row " + (index + 2) }
                     (row + ("Date" to normalizedDate)) to amount
                 }
-                val count = withContext(Dispatchers.IO) { cloud.importCsv(validated) }
-                message = "Imported " + count + " new purchases to cloud"
-                try { withContext(Dispatchers.IO) { cloud.refresh() } } catch (e: Exception) { message += "; cache refresh pending" }
+                approvedImports = emptySet()
+                pendingImport = withContext(Dispatchers.IO) { cloud.prepareCsv(validated) }
             } catch (e: Exception) { message = "Import failed: ${e.message}" }
             finally { cloudBusy = false }
         }
@@ -628,6 +712,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                 Text("Cloud backup & sync", style = MaterialTheme.typography.titleMedium)
                                 Text(if (cloudReady) "Cloud connected" else "Offline read-only. Retrying connection automatically.")
                                 lastSync?.let { Text("Last successful sync: " + it) }
+                                preferenceError?.let { Text("Preference sync error: " + it) }
                                 syncError?.let { Text("Sync error: " + it) }
                                 OutlinedButton(enabled = !cloudBusy, onClick = { syncRequests.trySend(Unit) }) { Text("Sync now") }
                                 OutlinedTextField(value = cloudEmail, onValueChange = { cloudEmail = it }, label = { Text("Email") }, singleLine = true, enabled = !cloudBusy)
@@ -723,14 +808,14 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                     value = lines[index].category,
                                     options = categories,
                                     onSelect = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } },
-                                    onAdd = { v -> categories = (categories + v).distinct(); preferences.edit().putString("categories", categories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } }
+                                    onAdd = { v -> queuePreference("categories",v); categories = (categories + v).distinct(); preferences.edit().putString("categories", categories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(category = v) } }
                                 )
                                 CategoryDropdown(
                                     label = "Secondary category",
                                     value = lines[index].secondary,
                                     options = secondaryCategories,
                                     onSelect = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } },
-                                    onAdd = { v -> secondaryCategories = (secondaryCategories + v).distinct(); preferences.edit().putString("secondary_categories", secondaryCategories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } }
+                                    onAdd = { v -> queuePreference("secondary_categories",v); secondaryCategories = (secondaryCategories + v).distinct(); preferences.edit().putString("secondary_categories", secondaryCategories.joinToString("\n")).apply(); lines = lines.toMutableList().also { it[index] = it[index].copy(secondary = v) } }
                                 )
                                 var necessityExpanded by remember { mutableStateOf(false) }
                                 ExposedDropdownMenuBox(expanded = necessityExpanded, onExpandedChange = { necessityExpanded = !necessityExpanded }) {
