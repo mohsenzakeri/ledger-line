@@ -270,6 +270,17 @@ private fun LedgerLineApp(dao: LedgerDao) {
             finally { cloudBusy = false }
         }
     }
+    val exportFullBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            if (cloudBusy) { message = "Wait for the current operation"; return@launch }
+            cloudBusy = true
+            try {
+                val missing = withContext(Dispatchers.IO) { FullBackup.export(context,uri) }
+                message = if (missing == 0) "Full ZIP backup exported" else "Backup exported; " + missing + " referenced photos missing locally"
+            } catch (e: Exception) { message = "Backup failed: " + e.message }
+            finally { cloudBusy = false }
+        }
+    }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -566,6 +577,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                 Text("Stored locally on this device. Export a CSV to make your own backup.")
                                 OutlinedButton(enabled = cloudReady && !cloudBusy, onClick = { importCsv.launch(arrayOf("text/*", "application/csv")) }) { Text("Import spreadsheet CSV") }
                                 OutlinedButton(onClick = { exportCsv.launch("ledgerline-backup.csv") }) { Text("Export CSV backup") }
+                                OutlinedButton(enabled = !cloudBusy, onClick = { exportFullBackup.launch("ledgerline-full-backup.zip") }) { Text("Export Full Backup (ZIP)") }
                                 if (message.isNotBlank()) Text(message)
                             }
                         }
