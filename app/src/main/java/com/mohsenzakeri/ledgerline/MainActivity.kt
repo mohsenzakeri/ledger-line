@@ -124,7 +124,7 @@ private data class DraftLine(
     val necessity: Int = 3,
     val details: String = "",
     val notes: String = "",
-    val paymentMethod: String = ""
+    val paymentMethod: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,6 +144,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
     var receiptPhoto by remember { mutableStateOf<String?>(null) }
     var viewingPhoto by remember { mutableStateOf<String?>(null) }
     var lines by remember { mutableStateOf(listOf(DraftLine())) }
+    var purchasePaymentMethod by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -314,7 +315,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                 )
             },
             floatingActionButton = {
-                FloatingActionButton(onClick = { editingId = null; date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; lines = listOf(DraftLine()); screen = "add" }) {
+                FloatingActionButton(onClick = { editingId = null; date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; purchasePaymentMethod = ""; lines = listOf(DraftLine()); screen = "add" }) {
                     Icon(Icons.Default.Add, contentDescription = "Add purchase")
                 }
             },
@@ -322,7 +323,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                 NavigationBar {
                     NavigationBarItem(selected = screen == "home", onClick = { screen = "home" }, icon = { Icon(Icons.Default.ReceiptLong, null) }, label = { Text("Home") })
                     NavigationBarItem(selected = screen == "history", onClick = { historyMonth = null; screen = "history" }, icon = { Icon(Icons.Default.History, null) }, label = { Text("History") })
-                    NavigationBarItem(selected = screen == "add", onClick = { editingId = null; date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; lines = listOf(DraftLine()); screen = "add" }, icon = { Icon(Icons.Default.Add, null) }, label = { Text("Add") })
+                    NavigationBarItem(selected = screen == "add", onClick = { editingId = null; date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; purchasePaymentMethod = ""; lines = listOf(DraftLine()); screen = "add" }, icon = { Icon(Icons.Default.Add, null) }, label = { Text("Add") })
                     NavigationBarItem(selected = screen == "analytics", onClick = { screen = "analytics" }, icon = { Icon(Icons.Default.Analytics, null) }, label = { Text("Analytics") })
                     NavigationBarItem(selected = screen == "settings", onClick = { screen = "settings" }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
                 }
@@ -393,8 +394,9 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                                 retailer = purchase.retailer
                                                 receiptTotal = purchase.receiptTotal?.toString() ?: ""
                                                 receiptPhoto = purchase.receiptPhoto
+                                                purchasePaymentMethod = entries.firstOrNull()?.paymentMethod.orEmpty()
                                                 lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory,
-                                                    it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod) }.ifEmpty { listOf(DraftLine()) }
+                                                    it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
                                                 screen = "add"
                                             }
                                         }) { Text("Edit") }
@@ -459,7 +461,8 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                             editingId = p.id; date = p.date; retailer = p.retailer
                                             receiptTotal = p.receiptTotal?.toString() ?: ""
                                             receiptPhoto = p.receiptPhoto
-                                            lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory, it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod) }.ifEmpty { listOf(DraftLine()) }
+                                            purchasePaymentMethod = entries.firstOrNull()?.paymentMethod.orEmpty()
+                                                lines = entries.map { DraftLine(it.amount.toString(), it.category, it.secondaryCategory, it.necessity ?: 3, it.details, it.moreInformation, it.paymentMethod.takeUnless { method -> method == purchasePaymentMethod }) }.ifEmpty { listOf(DraftLine()) }
                                             screen = "add"
                                         }
                                     }) { Text("Edit") }
@@ -586,6 +589,17 @@ private fun LedgerLineApp(dao: LedgerDao) {
                             }
                         }
                         OutlinedTextField(value = receiptTotal, onValueChange = { receiptTotal = it }, label = { Text("Receipt total (required)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text), singleLine = true)
+                        CategoryDropdown(
+                            label = "Purchase payment method (optional)",
+                            value = purchasePaymentMethod,
+                            options = (paymentMethods + purchasePaymentMethod).filter { it.isNotBlank() }.distinctBy { it.lowercase() },
+                            onSelect = { purchasePaymentMethod = it },
+                            onAdd = { addPaymentMethod(it); purchasePaymentMethod = it }
+                        )
+                        if (purchasePaymentMethod.isNotBlank()) {
+                            TextButton(onClick = { purchasePaymentMethod = "" }) { Text("Clear purchase payment method") }
+                        }
+                        Text("Applies to all expense lines unless overridden.", style = MaterialTheme.typography.bodySmall)
                         Text("Receipt photo (optional)", style = MaterialTheme.typography.titleSmall)
                         OutlinedButton(onClick = {
                             try {
@@ -656,12 +670,15 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                 OutlinedTextField(value = lines[index].details, onValueChange = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(details = v.replaceFirstChar { ch -> ch.titlecase() }) } }, label = { Text("Details") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), minLines = 2)
                                 CategoryDropdown(
                                     label = "Payment method (optional)",
-                                    value = lines[index].paymentMethod,
-                                    options = (paymentMethods + lines[index].paymentMethod).filter { it.isNotBlank() }.distinctBy { it.lowercase() },
+                                    value = lines[index].paymentMethod ?: purchasePaymentMethod,
+                                    options = (paymentMethods + (lines[index].paymentMethod ?: purchasePaymentMethod)).filter { it.isNotBlank() }.distinctBy { it.lowercase() },
                                     onSelect = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(paymentMethod = v) } },
                                     onAdd = { v -> addPaymentMethod(v); lines = lines.toMutableList().also { it[index] = it[index].copy(paymentMethod = v) } }
                                 )
-                                if (lines[index].paymentMethod.isNotBlank()) {
+                                if (lines[index].paymentMethod != null) {
+                                    TextButton(onClick = { lines = lines.toMutableList().also { it[index] = it[index].copy(paymentMethod = null) } }) { Text("Use purchase payment method") }
+                                }
+                                if ((lines[index].paymentMethod ?: purchasePaymentMethod).isNotBlank()) {
                                     TextButton(onClick = { lines = lines.toMutableList().also { it[index] = it[index].copy(paymentMethod = "") } }) { Text("Clear payment method") }
                                 }
                                 OutlinedTextField(value = lines[index].notes, onValueChange = { v -> lines = lines.toMutableList().also { it[index] = it[index].copy(notes = v) } }, label = { Text("More information") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -698,11 +715,11 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                       try {
                                         val id = editingId ?: dao.insertPurchase(PurchaseEntity(date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto))
                                         val prior = if (editingId != null) dao.getEntries(id) else emptyList()
-                                        val entries = lines.mapIndexed { index, line -> ExpenseEntryEntity(purchaseId = id, amount = (if (index == 0) computedFirstAmount!! else lineAmounts[index - 1]!!).toDouble(), category = line.category.trim(), secondaryCategory = line.secondary.trim(), necessity = line.necessity, details = line.details, moreInformation = line.notes, legacyPerson = prior.getOrNull(index)?.legacyPerson ?: "", paymentMethod = line.paymentMethod.trim()) }
+                                        val entries = lines.mapIndexed { index, line -> ExpenseEntryEntity(purchaseId = id, amount = (if (index == 0) computedFirstAmount!! else lineAmounts[index - 1]!!).toDouble(), category = line.category.trim(), secondaryCategory = line.secondary.trim(), necessity = line.necessity, details = line.details, moreInformation = line.notes, legacyPerson = prior.getOrNull(index)?.legacyPerson ?: "", paymentMethod = (line.paymentMethod ?: purchasePaymentMethod).trim()) }
                                         if (editingId != null) dao.replacePurchase(PurchaseEntity(id = id, date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto), entries)
                                         else dao.insertEntries(entries)
                                         editingId = null
-                                        date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; lines = listOf(DraftLine()); message = "Purchase saved."; screen = "home"
+                                        date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; purchasePaymentMethod = ""; lines = listOf(DraftLine()); message = "Purchase saved."; screen = "home"
                                       } catch (e: Exception) { message = "Save failed: " + (e.message ?: "Unknown error") }
                                     }
                                 }
