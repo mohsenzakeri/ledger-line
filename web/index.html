@@ -3,23 +3,45 @@
 <style>body{font:16px system-ui;background:#f4f8f6;color:#19382c;max-width:850px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dce8e1;border-radius:14px;padding:18px;margin:12px 0}input,button{font:inherit;padding:10px;border:1px solid #a9c4b5;border-radius:8px;margin:4px}button{background:#23664b;color:white;cursor:pointer}summary{cursor:pointer;padding:12px}small{color:#536b60} [hidden]{display:none!important}</style>
 <h1>LedgerLine</h1><p id="status" role="status"></p>
 <section id="login"><form id="form"><h2>Sign in</h2><input id="email" type="email" autocomplete="username" required placeholder="Email"><input id="password" type="password" autocomplete="current-password" required placeholder="Password"><button>Sign in</button></form></section>
-<section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><h2>Purchase history</h2><div id="history"></div></section>
+<section id="dashboard" hidden><button id="logout">Sign out</button><button id="refresh">Refresh</button><nav id="nav"></nav><h2 id="heading"></h2><div id="history"></div></section>
 <script type="module">
 import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 const db=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 const el=id=>document.getElementById(id), status=t=>el('status').textContent=t;
 const money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
-let generation=0;
+let generation=0, purchases=[], page="Home";
 async function render(session){
  const g=++generation;el('history').replaceChildren();el('login').hidden=!!session;el('dashboard').hidden=!session;if(!session)return;
  status('Loading purchases…');
- const {data,error}=await db.from('purchases').select('id,date,retailer,receipt_total,expense_entries(amount,category,payment_method,details,position,deleted_at)').is('deleted_at',null).order('date',{ascending:false}).limit(1000);
+ const {data,error}=await db.from('purchases').select('*,expense_entries(*)').is('deleted_at',null).order('date',{ascending:false}).limit(1000);
  if(g!==generation)return;if(error){status(error.message);return;}status('');
- const months=new Map();for(const p of data){const m=p.date.slice(0,7);if(!months.has(m))months.set(m,[]);months.get(m).push(p);}
- for(const [m,ps] of months){const d=document.createElement('details'),s=document.createElement('summary');s.textContent=m+' · '+money(ps.reduce((a,p)=>a+Number(p.receipt_total),0));d.append(s);
- for(const p of ps){const a=document.createElement('article'),h=document.createElement('strong');h.textContent=p.date+' · '+p.retailer+' · '+money(p.receipt_total);a.append(h);for(const e of p.expense_entries.filter(e=>!e.deleted_at).sort((a,b)=>a.position-b.position)){const line=document.createElement('p');line.textContent=e.category+' · '+money(e.amount)+' · '+e.payment_method+' · '+e.details;a.append(line);}d.append(a);}el('history').append(d);}
- if(!data.length)el('history').textContent='No cloud purchases yet. Android synchronization is not enabled yet.';
+ purchases=data; draw();
+
+}
+const node=(tag,t)=>{const n=document.createElement(tag);if(t!==undefined)n.textContent=t;return n;};
+const button=(t,f)=>{const n=node('button',t);n.onclick=f;return n;};
+const lines=p=>p.expense_entries.filter(e=>!e.deleted_at).sort((a,b)=>a.position-b.position);
+const total=ps=>ps.reduce((a,p)=>a+Number(p.receipt_total),0);
+const month=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');};
+function draw(){
+ const root=el('history');root.replaceChildren();el('heading').textContent=page;
+ el('nav').replaceChildren(...['Home','History','Add Purchase','Analytics','Settings'].map(t=>button(t,()=>{page=t;draw();})));
+ function cards(ps,target){for(const p of ps){const a=node('article');a.append(node('strong',p.date+' · '+p.retailer+' · '+money(p.receipt_total)));for(const e of lines(p))a.append(node('p',e.category+' · '+money(e.amount)+' · '+e.payment_method+' · '+e.details));if(p.receipt_photo)a.append(button('View receipt',async()=>{const {data,error}=await db.storage.from('receipts').createSignedUrl(p.receipt_photo,60);if(error)status(error.message);else location.href=data.signedUrl;}));a.append(button('Edit',()=>editor(p)),button('Delete',async()=>{if(!confirm('Delete this purchase from the cloud?'))return;const {error}=await db.from('purchases').update({deleted_at:new Date().toISOString()}).eq('id',p.id);if(error)status(error.message);else el('refresh').click();}));target.append(a);}}
+ function groups(ps,key,target){const m=new Map();for(const p of ps){const k=key(p);m.set(k,(m.get(k)||0)+Number(p.receipt_total));}for(const [k,v] of [...m].sort((a,b)=>b[0].localeCompare(a[0])))target.append(node('p',k+' · '+money(v)));}
+ if(page==='Home'){const ps=purchases.filter(p=>p.date.startsWith(month()));root.append(node('h2',money(total(ps))),node('p',month()+' · '+ps.length+' purchases'));cards(ps,root);}
+ if(page==='History'){const search=node('input');search.placeholder='Search retailer, date, category or details';const results=node('div');root.append(search,results);const update=()=>{results.replaceChildren();const m=new Map();for(const p of purchases.filter(p=>[p.retailer,p.date,...lines(p).flatMap(e=>[e.category,e.details,e.payment_method])].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const k=p.date.slice(0,7);if(!m.has(k))m.set(k,[]);m.get(k).push(p);}for(const [k,ps] of m){const d=node('details');d.append(node('summary',k+' · '+money(total(ps))+' · '+ps.length+' purchases'));cards(ps,d);results.append(d);}};search.oninput=update;update();}
+ if(page==='Analytics'){root.append(node('h3','All time: '+money(total(purchases))),node('h3','Yearly totals'));groups(purchases,p=>p.date.slice(0,4),root);root.append(node('h3','Monthly totals'));groups(purchases,p=>p.date.slice(0,7),root);root.append(node('h3','Spending by category'));const sums=new Map();for(const p of purchases)for(const e of lines(p))sums.set(e.category,(sums.get(e.category)||0)+Number(e.amount));for(const [k,v] of [...sums].sort((a,b)=>b[1]-a[1])){const a=node('article',k+' · '+money(v));const bar=node('progress');bar.max=Math.max(1,...sums.values());bar.value=v;a.append(bar);root.append(a);}}
+ if(page==='Add Purchase')editor(null);
+ if(page==='Settings'){root.append(node('p','Cloud data is private to your account. Android upload is still one-way.'),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+}
+function editor(p){
+ const root=el('history');root.replaceChildren();el('heading').textContent=p?'Edit purchase':'Add purchase';
+ const field=(label,value='',type='text',parent=root)=>{const l=node('label',label+' '),i=node('input');i.type=type;i.value=value??'';l.append(i);parent.append(l);return i;};
+ const date=field('Date',p?.date||new Date().toLocaleDateString('en-CA'),'date'),retailer=field('Retailer',p?.retailer),method=field('Default payment method',p?lines(p)[0]?.payment_method:''),receipt=field('Receipt total',p?.receipt_total,'number');receipt.step='0.01';
+ const list=node('div');root.append(list);let drafts=[];
+ function add(e={}){const a=node('article');const d={id:e.id||crypto.randomUUID(),amount:field('Amount',e.amount,'number',a),category:field('Category',e.category,'text',a),secondary:field('Secondary category',e.secondary_category,'text',a),necessity:field('Necessity (1–5)',e.necessity,'number',a),method:field('Payment override',e.payment_method===method.value?'':e.payment_method,'text',a),details:field('Details',e.details,'text',a),notes:field('More information',e.more_information,'text',a)};d.amount.step='0.01';drafts.push(d);a.append(button('Remove section',()=>{if(drafts.length>1){drafts=drafts.filter(x=>x!==d);a.remove();}}));list.append(a);}
+ (p?lines(p):[{}]).forEach(add);root.append(button('Add section',()=>add()),button('Save purchase',async()=>{try{const cents=v=>Math.round(Number(v)*100);const sum=cents(receipt.value);if(!date.value||!Number.isFinite(sum)||sum<=0||!drafts.length)throw Error('Enter a date and positive receipt total');const amounts=drafts.map(d=>cents(d.amount.value));amounts[0]=sum-amounts.slice(1).reduce((a,b)=>a+b,0);if(amounts.some(v=>!Number.isFinite(v)||v<=0)||drafts.some(d=>!d.category.value.trim()||(d.necessity.value&&!['1','2','3','4','5'].includes(d.necessity.value))))throw Error('Check amounts, categories and necessity');const {error}=await db.rpc('ledgerline_save_purchase',{purchase: {id:p?.id||crypto.randomUUID(),date:date.value,retailer:retailer.value,receipt_total:sum/100}, entries:drafts.map((d,i)=>({id:d.id,amount:amounts[i]/100,category:d.category.value,secondary_category:d.secondary.value,necessity:d.necessity.value?Number(d.necessity.value):null,payment_method:d.method.value||method.value,details:d.details.value,more_information:d.notes.value,position:i}))});if(error)throw error;page='History';el('refresh').click();}catch(e){status(e.message);}}),button('Cancel',()=>{page='History';draw();}));root.append(node('small','First section amount is calculated from receipt total minus other sections.'));
 }
 el('form').onsubmit=async e=>{e.preventDefault();status('Signing in…');const {error}=await db.auth.signInWithPassword({email:el('email').value,password:el('password').value});el('password').value='';if(error)status(error.message);};
 el('logout').onclick=async()=>{const {error}=await db.auth.signOut();status(error?error.message:'Signed out');};
