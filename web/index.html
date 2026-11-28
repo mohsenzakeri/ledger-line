@@ -33,7 +33,56 @@ function draw(){
  if(page==='History'){const search=node('input');search.placeholder='Search retailer, date, category or details';const results=node('div');root.append(search,results);const update=()=>{results.replaceChildren();const m=new Map();for(const p of purchases.filter(p=>[p.retailer,p.date,...lines(p).flatMap(e=>[e.category,e.details,e.payment_method])].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const k=p.date.slice(0,7);if(!m.has(k))m.set(k,[]);m.get(k).push(p);}for(const [k,ps] of m){const d=node('details');d.append(node('summary',k+' · '+money(total(ps))+' · '+ps.length+' purchases'));cards(ps,d);results.append(d);}};search.oninput=update;update();}
  if(page==='Analytics'){root.append(node('h3','All time: '+money(total(purchases))),node('h3','Yearly totals'));groups(purchases,p=>p.date.slice(0,4),root);root.append(node('h3','Monthly totals'));groups(purchases,p=>p.date.slice(0,7),root);root.append(node('h3','Spending by category'));const sums=new Map();for(const p of purchases)for(const e of lines(p))sums.set(e.category,(sums.get(e.category)||0)+Number(e.amount));for(const [k,v] of [...sums].sort((a,b)=>b[1]-a[1])){const a=node('article',k+' · '+money(v));const bar=node('progress');bar.max=Math.max(1,...sums.values());bar.value=v;a.append(bar);root.append(a);}}
  if(page==='Add Purchase')editor(null);
- if(page==='Settings'){root.append(node('p','Cloud data is private to your account. Android upload is still one-way.'),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+ if(page==='Settings'){root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+}
+function parseCsv(text){
+ const rows=[];let row=[],field='',quoted=false,closed=false;
+ text=text.replace(/^\uFEFF/,'');
+ for(let i=0;i<text.length;i++){const c=text[i];
+ if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+ if(c===','){row.push(field);field='';closed=false;}
+ else if(c==='\r'||c==='\n'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);if(row.some(x=>x!==''))rows.push(row);row=[];field='';closed=false;}
+ else if(c==='"'&&!field&&!closed)quoted=true;
+ else {if(closed||c==='"')throw Error('Invalid CSV quoting');field+=c;}
+ }
+ if(quoted)throw Error('Unclosed CSV quote');row.push(field);if(row.some(x=>x!==''))rows.push(row);return rows;
+}
+async function stableId(value){
+ const b=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))).slice(0,16);
+ b[6]=(b[6]&15)|80;b[8]=(b[8]&63)|128;
+ const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+ return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+}
+function chooseCsv(){
+ const input=node('input');input.type='file';input.accept='.csv,text/csv';input.onchange=async()=>{
+ try{
+ const file=input.files[0];if(!file)return;
+ const session=(await db.auth.getSession()).data.session;if(!session)throw Error('Sign in first');
+ const rows=parseCsv(await file.text());const header=rows.shift()?.map(x=>x.trim())||[];
+ const required=['Date','Amount','Category','Secondary-Category','Necessity','Retailer','Details','More Information'];
+ if(required.some(k=>!header.includes(k))||new Set(header).size!==header.length)throw Error('Missing or duplicate CSV columns');
+ const groups=new Map();
+ for(const [i,row] of rows.entries()){
+ if(row.length!==header.length)throw Error('Wrong column count on row '+(i+2));
+ const r=Object.fromEntries(header.map((k,j)=>[k,row[j]]));const date=r.Date.trim(), amount=r.Amount.trim();
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw Error('Use YYYY-MM-DD on row '+(i+2));
+ if(!/^\d+(\.\d{1,2})?$/.test(amount)||Number(amount)<=0||!Number.isSafeInteger(Math.round(Number(amount)*100))||!r.Category.trim()||(r.Necessity.trim()&&!/^[1-5]$/.test(r.Necessity.trim())))throw Error('Invalid amount, category or necessity on row '+(i+2));
+ const key=JSON.stringify(r['Purchase ID']?.trim()?['id',r['Purchase ID'].trim()]:['match',date,r.Retailer.trim().toLowerCase(),(r['Payment Method']||'').trim().toLowerCase()]);
+ if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);
+ }
+ if(!groups.size)throw Error('Empty CSV');
+ const batch=[];
+ for(const group of groups.values()){
+ const first=group[0];if(group.some(r=>r.Date.trim()!==first.Date.trim()||r.Retailer.trim().toLowerCase()!==first.Retailer.trim().toLowerCase()))throw Error('Conflicting purchase dates or retailers');
+ const pid=await stableId(session.user.id+':webcsv:'+JSON.stringify(group.map(r=>Object.entries(r).sort())));
+ const entries=await Promise.all(group.map(async(r,i)=>({id:await stableId(pid+':'+i),amount:Number(r.Amount),category:r.Category,secondary_category:r['Secondary-Category'],necessity:r.Necessity.trim()?Number(r.Necessity):null,details:r.Details,more_information:r['More Information'],legacy_person:r.Person||'',payment_method:(r['Payment Method']||'').trim(),position:i})));
+ batch.push({purchase:{id:pid,date:first.Date.trim(),retailer:first.Retailer.trim(),receipt_total:entries.reduce((a,e)=>a+Math.round(e.amount*100),0)/100},entries});
+ }
+ if(!confirm('Import '+batch.length+' purchases from '+rows.length+' expense lines?'))return;
+ status('Importing…');const {data,error}=await db.rpc('ledgerline_import_csv',{batch});if(error)throw error;
+ await render(session);status('Imported '+data+' new purchases.');
+ }catch(e){status('Import failed: '+e.message);}
+ };input.click();
 }
 function editor(p){
  const root=el('history');root.replaceChildren();el('heading').textContent=p?'Edit purchase':'Add purchase';
