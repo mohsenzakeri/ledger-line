@@ -146,6 +146,9 @@ private fun LedgerLineApp(dao: LedgerDao) {
     var lines by remember { mutableStateOf(listOf(DraftLine())) }
     var purchasePaymentMethod by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
+    var cloudEmail by remember { mutableStateOf("") }
+    var cloudPassword by remember { mutableStateOf("") }
+    var cloudBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("ledgerline_preferences", android.content.Context.MODE_PRIVATE) }
@@ -569,7 +572,22 @@ private fun LedgerLineApp(dao: LedgerDao) {
                         Card {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("Cloud backup & sync", style = MaterialTheme.typography.titleMedium)
-                                Text("Not connected yet. Your transactions are not uploaded to a cloud account.")
+                                Text("Upload your existing purchases to your private LedgerLine account. This is a one-way upload, not full synchronization.")
+                                OutlinedTextField(value = cloudEmail, onValueChange = { cloudEmail = it }, label = { Text("Email") }, singleLine = true, enabled = !cloudBusy)
+                                OutlinedTextField(value = cloudPassword, onValueChange = { cloudPassword = it }, label = { Text("Password") }, singleLine = true, enabled = !cloudBusy, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                                Button(enabled = !cloudBusy && cloudEmail.isNotBlank() && cloudPassword.isNotBlank(), onClick = {
+                                    val email = cloudEmail.trim()
+                                    val password = cloudPassword
+                                    cloudPassword = ""
+                                    cloudBusy = true
+                                    scope.launch {
+                                        try {
+                                            val count = withContext(Dispatchers.IO) { CloudUpload.upload(context, dao, email, password) }
+                                            message = "Uploaded " + count + " purchases. Refresh LedgerLine Web."
+                                        } catch (e: Exception) { message = "Upload failed: " + e.message }
+                                        finally { cloudBusy = false }
+                                    }
+                                }) { Text(if (cloudBusy) "Uploading…" else "Upload to cloud") }
                             }
                         }
                     }
