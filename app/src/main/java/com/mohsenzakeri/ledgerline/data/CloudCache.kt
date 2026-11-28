@@ -34,6 +34,11 @@ class CloudCache(private val context: Context) {
         accept(JSONObject(CloudUpload.post("/auth/v1/token?grant_type=refresh_token",null,JSONObject().put("refresh_token",refresh))))
         return true
     }
+    suspend fun reconnectAndRefresh(): Boolean {
+        if (token == null && !restore()) return false
+        refresh()
+        return true
+    }
     private fun ensureSession() {
         if (token == null || System.currentTimeMillis() >= expiresAt) require(restore()) { "Sign in first" }
     }
