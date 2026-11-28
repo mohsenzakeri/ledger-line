@@ -49,14 +49,25 @@ interface LedgerDao {
     suspend fun getEntries(purchaseId: Long): List<ExpenseEntryEntity>
     @Transaction
     suspend fun importCsvRows(rows: List<Pair<Map<String, String>, Double>>) {
-        rows.forEach { (row, amount) ->
-            val id = insertPurchase(PurchaseEntity(date = row.getValue("Date").trim(),
-                retailer = row.getValue("Retailer"), receiptTotal = amount))
-            insertEntries(listOf(ExpenseEntryEntity(purchaseId = id, amount = amount,
-                category = row.getValue("Category"), secondaryCategory = row.getValue("Secondary-Category"),
-                necessity = row.getValue("Necessity").trim().toIntOrNull(),
-                details = row.getValue("Details"), moreInformation = row.getValue("More Information"),
-                legacyPerson = row["Person"].orEmpty(), paymentMethod = row["Payment Method"].orEmpty())))
+        val groups = rows.groupBy { (row, _) ->
+            Triple(row.getValue("Date").trim(),
+                row.getValue("Retailer").trim().lowercase(java.util.Locale.ROOT),
+                row["Payment Method"].orEmpty().trim().lowercase(java.util.Locale.ROOT))
+        }
+        groups.values.forEach { group ->
+            val first = group.first().first
+            val total = group.fold(java.math.BigDecimal.ZERO) { sum, (_, amount) ->
+                sum.add(java.math.BigDecimal.valueOf(amount))
+            }.toDouble()
+            val id = insertPurchase(PurchaseEntity(date = first.getValue("Date").trim(),
+                retailer = first.getValue("Retailer").trim(), receiptTotal = total))
+            insertEntries(group.map { (row, amount) ->
+                ExpenseEntryEntity(purchaseId = id, amount = amount,
+                    category = row.getValue("Category"), secondaryCategory = row.getValue("Secondary-Category"),
+                    necessity = row.getValue("Necessity").trim().toIntOrNull(),
+                    details = row.getValue("Details"), moreInformation = row.getValue("More Information"),
+                    legacyPerson = row["Person"].orEmpty(), paymentMethod = row["Payment Method"].orEmpty().trim())
+            })
         }
     }
     @Query("SELECT * FROM purchases ORDER BY date DESC, id DESC")
