@@ -40,7 +40,7 @@ begin
  select settings into s from public.preferences where user_id=auth.uid() for update;
  foreach k in array array['categories','secondary_categories','payment_methods','hidden_payment_methods'] loop
  if patch ? k then
- select coalesce(jsonb_agg(distinct value),'[]'::jsonb) into v from jsonb_array_elements(coalesce(s->k,'[]'::jsonb)||coalesce(patch->k,'[]'::jsonb'));
+ select coalesce(jsonb_agg(distinct value),'[]'::jsonb) into v from jsonb_array_elements(coalesce(s->k,'[]'::jsonb)||coalesce(patch->k,'[]'::jsonb));
  s:=jsonb_set(s,array[k],v);
  end if;
  end loop;
