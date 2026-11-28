@@ -10,19 +10,35 @@ class CloudCache(private val context: Context) {
     private val database = LedgerDatabase.get(context)
     private val dao = database.ledgerDao()
     private val prefs = context.getSharedPreferences("ledgerline_cloud", Context.MODE_PRIVATE)
+    private val session = CloudSession(context)
+    private var expiresAt = 0L
     private var token: String? = null
     private var user: String? = null
     suspend fun login(email: String, password: String) {
         val auth = JSONObject(CloudUpload.post("/auth/v1/token?grant_type=password", null,
             JSONObject().put("email",email).put("password",password)))
+        accept(auth)
+        refresh()
+    }
+    private fun accept(auth: JSONObject) {
         val uid = auth.getJSONObject("user").getString("id")
         val bound = prefs.getString("bound_user",null)
         require(bound == null || bound == uid) { "This device is linked to another account" }
         token = auth.getString("access_token")
         user = uid
-        refresh()
+        session.save(auth.getString("refresh_token"))
+        expiresAt = System.currentTimeMillis() + auth.optLong("expires_in",3600)*1000 - 60000
+    }
+    fun restore(): Boolean {
+        val refresh = session.load() ?: return false
+        accept(JSONObject(CloudUpload.post("/auth/v1/token?grant_type=refresh_token",null,JSONObject().put("refresh_token",refresh))))
+        return true
+    }
+    private fun ensureSession() {
+        if (token == null || System.currentTimeMillis() >= expiresAt) require(restore()) { "Sign in first" }
     }
     suspend fun save(p: PurchaseEntity, entries: List<ExpenseEntryEntity>) {
+        ensureSession()
         val t = requireNotNull(token) { "Sign in and connect first" }
         val uid = requireNotNull(user)
         val link = dao.cloudLinks().find { it.localId == p.id }
@@ -48,6 +64,7 @@ class CloudCache(private val context: Context) {
             .put("entries",rows).put("expected_revision",link?.revision ?: JSONObject.NULL))
     }
     suspend fun delete(id: Long) {
+        ensureSession()
         val link = dao.cloudLinks().find { it.localId == id } ?: error("Refresh before deleting")
         CloudUpload.post("/rest/v1/rpc/ledgerline_delete_checked",requireNotNull(token),
             JSONObject().put("purchase_id",link.cloudId).put("expected_revision",link.revision))
@@ -57,6 +74,7 @@ class CloudCache(private val context: Context) {
     private fun JSONObject.nullableString(key: String): String? =
         if (isNull(key)) null else getString(key)
     suspend fun refresh(): Int {
+        ensureSession()
         val uid = requireNotNull(user)
         val device = prefs.getString("device",null)
         val remote = mutableListOf<JSONObject>()
