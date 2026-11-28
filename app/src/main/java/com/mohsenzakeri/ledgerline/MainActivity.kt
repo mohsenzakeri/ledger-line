@@ -255,7 +255,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                     .mapNotNull { e ->
                     val p = byId[e.purchaseId] ?: return@mapNotNull null
                     listOf(p.date, e.amount.toString(), e.paymentMethod, e.category, e.secondaryCategory,
-                        e.necessity?.toString() ?: "", p.retailer, e.details, e.moreInformation, p.id.toString()
+                        e.necessity?.toString() ?: "", p.retailer, e.details, e.moreInformation, p.id.toString())
                 }
                 context.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(LedgerCsv.encode(rows)) }
                 message = "CSV exported"
