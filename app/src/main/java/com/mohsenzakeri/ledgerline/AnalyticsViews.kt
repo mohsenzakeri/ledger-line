@@ -21,7 +21,7 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
     var tab by remember { mutableIntStateOf(0) }
     var month by remember { mutableStateOf(YearMonth.now()) }
     var year by remember { mutableIntStateOf(YearMonth.now().year) }
-    var hidden by remember { mutableStateOf(setOf<String>()) }
+    var hidden by remember { mutableStateOf(setOf("wedding")) }
     val dates = purchases.associate { it.id to it.date.take(7) }
     val data = entries.filter { dates.containsKey(it.purchaseId) }.groupBy { dates.getValue(it.purchaseId) }
         .mapValues { (_, es) -> es.groupBy { it.category.trim().lowercase().ifBlank { "uncategorized" } }.mapValues { (_, rows) -> rows.sumOf { it.amount } } }
