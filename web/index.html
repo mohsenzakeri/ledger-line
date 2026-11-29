@@ -15,7 +15,7 @@ let sharedPrefs={}, generation=0, purchases=[], page="Home", addDraft=null, draf
 async function render(session){
  const owner=session?.user.id??null;
  el('undo').hidden=true;
- if(owner!==draftOwner){sharedPrefs={};addDraft=null;analyticsMonth='';hiddenCategories.clear();draftOwner=owner;page='Home';}
+ if(owner!==draftOwner){sharedPrefs={};addDraft=null;analyticsMonth='';hiddenCategories.clear();hiddenCategories.add('Wedding');draftOwner=owner;page='Home';}
  const g=++generation;el('history').replaceChildren();el('login').hidden=!!session;el('dashboard').hidden=!session;if(!session)return;
  status('Loading purchases…');
  const [{data,error},pref]=await Promise.all([db.from('purchases').select('*,expense_entries(*)').is('deleted_at',null).order('date',{ascending:false}).limit(1000),db.from('preferences').select('settings').eq('user_id',session.user.id).maybeSingle()]);
@@ -53,7 +53,7 @@ function draw(){
  if(page==='Add Purchase')editor(null);
  if(page==='Settings'){root.append(preferencePanel());root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
 }
-let analyticsMonth='', hiddenCategories=new Set(), analyticsYear=new Date().getFullYear(), analyticsTab='Monthly';
+let analyticsMonth='', hiddenCategories=new Set(['Wedding']), analyticsYear=new Date().getFullYear(), analyticsTab='Monthly';
 function analytics(root){
  const byMonth=new Map(),categories=new Set();
  for(const p of purchases){const m=p.date.slice(0,7);if(!byMonth.has(m))byMonth.set(m,new Map());const sums=byMonth.get(m);for(const e of lines(p)){const raw=String(e.category??'').trim().toLowerCase()||'uncategorized';const k=raw.charAt(0).toUpperCase()+raw.slice(1);categories.add(k);sums.set(k,(sums.get(k)||0)+Math.round(Number(e.amount)*100));}}
