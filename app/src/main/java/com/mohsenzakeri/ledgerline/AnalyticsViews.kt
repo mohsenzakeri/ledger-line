@@ -55,7 +55,7 @@ fun AnalyticsViews(purchases: List<PurchaseEntity>, entries: List<ExpenseEntryEn
             } } }
         } else {
             item { val excluded=data.keys.filter { m -> runCatching { kotlin.math.abs(YearMonth.parse(m).year-now.year)>20 }.getOrDefault(true) }; if(excluded.isNotEmpty()) Text("Trend chart excludes unusual dates: "+excluded.sorted().joinToString()+". Monthly and yearly totals retain them.") }
-            item { Row { TextButton(onClick={hidden=emptySet()}) { Text("Show all") };TextButton(onClick={hidden=cats.toSet()}) { Text("Hide all") } } }
+            item { Row { TextButton(onClick={hidden=emptySet()}) { Text("Select all") };TextButton(onClick={hidden=cats.toSet()}) { Text("Deselect all") } } }
             item {
                 val validMonths=data.keys.filter { m -> runCatching { kotlin.math.abs(YearMonth.parse(m).year-now.year)<=20 }.getOrDefault(false) };val first=validMonths.minOrNull();val last=validMonths.maxOrNull()
                 if(first==null || last==null || cats.all { it in hidden }) Text("No selected data") else {
