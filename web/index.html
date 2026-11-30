@@ -51,7 +51,7 @@ function draw(){
  if(page==='History'){const search=node('input');search.placeholder='Search retailer, date, category or details';const results=node('div');root.append(search,results);const update=()=>{results.replaceChildren();const m=new Map();for(const p of purchases.filter(p=>[p.retailer,p.date,...lines(p).flatMap(e=>[e.category,e.details,e.payment_method])].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const k=p.date.slice(0,7);if(!m.has(k))m.set(k,[]);m.get(k).push(p);}for(const [k,ps] of m){const d=node('details');d.append(node('summary',k+' · '+money(total(ps))+' · '+ps.length+' purchases'));let loaded=false;d.addEventListener('toggle',()=>{if(d.open&&!loaded){loaded=true;cards(ps,d);}});results.append(d);}};let timer;search.oninput=()=>{clearTimeout(timer);timer=setTimeout(update,150);};update();}
  if(page==='Analytics'){analytics(root);root.append(node('h3','Yearly totals'));groups(purchases,p=>p.date.slice(0,4),root);root.append(node('h3','Monthly totals'));groups(purchases,p=>p.date.slice(0,7),root);}
  if(page==='Add Purchase')editor(null);
- if(page==='Settings'){root.append(preferencePanel());root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
+ if(page==='Settings'){root.append(preferencePanel(),monthResetPanel());root.append(node('p','Cloud data is private to your account.'),button('Import CSV',()=>chooseCsv()),button('Export CSV',()=>{const rows=[['Date','Amount','Payment Method','Category','Secondary-Category','Necessity','Retailer','Details','More Information','Purchase ID']];for(const p of [...purchases].reverse())for(const e of lines(p))rows.push([p.date,e.amount,e.payment_method,e.category,e.secondary_category,e.necessity,p.retailer,e.details,e.more_information,p.id]);const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=node('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='LedgerLine.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}));}
 }
 let analyticsMonth='', hiddenCategories=new Set(['Wedding']), analyticsYear=new Date().getFullYear(), analyticsTab='Monthly';
 function analytics(root){
@@ -81,6 +81,26 @@ function analytics(root){
  for(const k of visible){const c=color(keys.indexOf(k)),points=ms.map((m,i)=>[x(i),y((byMonth.get(m)?.get(k)||0)/100)]);shape('polyline',{points:points.map(p=>p.join(',')).join(' '),fill:'none',stroke:c,'stroke-width':2});points.forEach(([px,py],i)=>{const dot=shape('circle',{cx:px,cy:py,r:3.5,fill:c});const t=document.createElementNS(svg.namespaceURI,'title');t.textContent=k+' · '+ms[i]+' · '+money((byMonth.get(ms[i])?.get(k)||0)/100);dot.append(t);});}plot.append(svg);
  }
  selectTab(analyticsTab);
+}
+function monthResetPanel(){
+ const panel=node('article'),picker=node('input'),preview=node('div');picker.type='month';picker.value=month();picker.setAttribute('aria-label','Month to delete');
+ const review=button('Preview month deletion',async()=>{review.disabled=true;preview.replaceChildren();try{
+ const m=picker.value;if(!/^\d{4}-\d{2}$/.test(m))throw Error('Choose a month');
+ const session=(await db.auth.getSession()).data.session;if(!session)throw Error('Sign in first');
+ const {data,error}=await db.rpc('ledgerline_month_preview',{month_start:m+'-01'});if(error)throw error;
+ if(picker.value!==m||draftOwner!==session.user.id)return;
+ preview.append(node('p',m+': '+data.count+' active purchases · '+money(data.total)+'; '+data.previously_deleted+' previously deleted purchases.'));
+ if(!data.snapshot.length)return;
+ const confirmInput=node('input');confirmInput.placeholder='Type '+m;confirmInput.setAttribute('aria-label','Confirm month');
+ const remove=button('Permanently delete month',async()=>{if(confirmInput.value!==m||picker.value!==m)return;if(!confirm('Permanently delete all purchases and expense lines for '+m+'? This cannot be undone.'))return;remove.disabled=true;try{
+ const current=(await db.auth.getSession()).data.session;if(current?.user.id!==session.user.id)throw Error('Account changed');
+ const result=await db.rpc('ledgerline_clear_month',{month_start:m+'-01',expected_snapshot:data.snapshot});if(result.error)throw result.error;
+ await render(current);status('Month '+m+' cleared. '+result.data+' purchase records removed. You can now reimport.');
+ }catch(e){status('Month deletion failed: '+e.message);preview.replaceChildren();}});
+ remove.disabled=true;confirmInput.oninput=()=>remove.disabled=confirmInput.value!==m;
+ preview.append(node('p','Permanent deletion includes previously deleted records so CSV IDs can be reused. Export a backup first. Receipt image files are not deleted.'),confirmInput,remove);
+ }catch(e){status('Preview failed: '+e.message);}finally{review.disabled=false;}});
+ picker.onchange=()=>preview.replaceChildren();panel.append(node('h3','Delete transactions for a month'),picker,review,preview);return panel;
 }
 function preferencePanel(){
  const panel=node('article');panel.append(node('h3','Shared preferences'));
