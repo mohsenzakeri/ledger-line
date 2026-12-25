@@ -166,11 +166,11 @@ private fun LedgerLineApp(dao: LedgerDao) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(screen) {
-        if (screen != "add") syncRequests.trySend(Unit)
+        if (screen != "add" || !cloudReady) syncRequests.trySend(Unit)
     }
     LaunchedEffect(Unit) {
         while (true) {
-            if (!cloudBusy && screen != "add" && deleteId == null &&
+            if (!cloudBusy && (screen != "add" || !cloudReady) && deleteId == null &&
                 lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 cloudBusy = true
                 try {
@@ -833,6 +833,11 @@ private fun LedgerLineApp(dao: LedgerDao) {
                         Text("Expense lines total: $" + AmountMath.display(lineTotal), fontWeight = FontWeight.SemiBold)
                         Text("The first expense line is calculated from the receipt total minus the other lines.",
                             style = MaterialTheme.typography.bodySmall)
+                        if (!cloudReady) {
+                            Text("Cloud connection unavailable. Your draft is still here. "+(syncError ?: ""), color = MaterialTheme.colorScheme.error)
+                            OutlinedButton(enabled = !cloudBusy, onClick = { syncRequests.trySend(Unit) }) { Text("Retry connection") }
+                        }
+                        if (cloudBusy) Text("Connecting or syncing with cloud…")
                         Button(
                             onClick = {
                                 val parsedDate=runCatching { LocalDate.parse(date) }.getOrNull()
@@ -854,7 +859,7 @@ private fun LedgerLineApp(dao: LedgerDao) {
                                         withContext(Dispatchers.IO) { cloud.save(PurchaseEntity(id = id, date = date, retailer = retailer, receiptTotal = receiptAmount!!.toDouble(), receiptPhoto = receiptPhoto), entries); cloud.refresh() }
                                         editingId = null
                                         date = LocalDate.now().toString(); retailer = ""; receiptTotal = ""; receiptPhoto = null; purchasePaymentMethod = ""; lines = listOf(DraftLine()); message = "Purchase saved."; screen = "home"
-                                      } catch (e: Exception) { message = "Save failed: " + (e.message ?: "Unknown error") }
+                                      } catch (e: Exception) { message = "Save failed: " + (e.message ?: "Unknown error"); cloudReady = false; syncRequests.trySend(Unit) }
                                       finally { cloudBusy = false }
                                     }
                                 }
